@@ -1,4 +1,4 @@
-# minchee-tools
+# minqiyang-agent-kit
 
 Small tools and working rules for running AI coding agents, mainly Claude Code, cheaply and reliably.
 
