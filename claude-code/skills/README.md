@@ -24,4 +24,5 @@ Conventions for a skill in this folder:
 | [report-writing](report-writing/README.md) | Rules for English reports, analyses, and summaries of findings saved as files. |
 | [show-me-your-work](show-me-your-work/README.md) | Keep an append-only TSV decision trail for method and design choices, audited against the session transcript. |
 | [technical-writing](technical-writing/README.md) | Layered standard for English developer documentation, PR descriptions, commit messages, and code comments. |
+| [ui-ux](ui-ux/README.md) | Seven design principles that every user interface screen, state, and string must meet. |
 | [video-project](video-project/README.md) | End-to-end video editing workflow with `v2`, Tella, FFmpeg, and HyperFrames. |

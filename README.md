@@ -20,6 +20,7 @@ Small tools and working rules for running AI coding agents, mainly Claude Code, 
 | [report-writing](claude-code/skills/report-writing/README.md) | Claude Code skill | Sets rules for English reports, analyses, and summaries of findings saved as files. |
 | [show-me-your-work](claude-code/skills/show-me-your-work/README.md) | Claude Code skill | Maintains an append-only TSV decision trail for method and design choices, audited against the session transcript. |
 | [technical-writing](claude-code/skills/technical-writing/README.md) | Claude Code skill | Layered standard (Diataxis, Google developer style, STE, Global English) for English developer docs, PRs, commits, and comments. |
+| [ui-ux](claude-code/skills/ui-ux/README.md) | Claude Code skill | Sets seven design principles (self-explanatory copy and UI, signifiers, recognition, system status, minimalism, progressive disclosure) for user interfaces. |
 | [video-project](claude-code/skills/video-project/README.md) | Claude Code skill | Manages end-to-end video editing projects with `v2`, Tella, FFmpeg, and HyperFrames, pushing private builds to `v2.video`. |
 | [agent-config-lint](scripts/agent-config-lint/README.md) | Script | Validates global `AGENTS.md` budgets, skill and project rule symlinks, hook registration, and config alignment. |
 
