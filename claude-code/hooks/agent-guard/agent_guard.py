@@ -7,6 +7,8 @@ Deterministically blocks recurring policy violations before a tool runs:
      gh pr merge --admin, package publish commands).
   3. Disallowed model, reasoning effort, or Codex service_tier parameters in
      subagent/delegation calls and CLI invocations.
+  4. Launching a browser other than Ardia directly from the shell (its binary, or
+     `open -a`/`-b`), for example headless Edge or Chrome screenshots.
 
 The hook exits 0 with no output on input it does not understand so it never breaks
 a session. Policy defaults can be customized via ~/.config/agent-guard/policy.json
@@ -28,6 +30,8 @@ DEFAULT_GUARD_CONFIG: dict[str, Any] = {
     "block_destructive_git": True,
     "block_merge_bypass": True,
     "block_publish": True,
+    "block_direct_browser": True,
+    "gate_public_text": True,
     "banned_models": ["sonnet"],
     "banned_efforts": ["low", "max"],
     "codex_required_service_tier": "default",
@@ -113,8 +117,62 @@ MCP_TEXT_TOOL_TOKENS = (
     "create_release",
     "git_commit",
 )
+# Public GitHub text must be drafted by Gemini 4 Hydrogen High and approved by the user.
+PUBLIC_TEXT_OK_VAR = "AGENT_GUARD_PUBLIC_TEXT_OK"
+PUBLIC_TEXT_REASON = (
+    "agent-guard: public GitHub text (issue, PR, comment, review, discussion) must be drafted "
+    "by Gemini 4 Hydrogen High (T3 delegate_task: antigravity, gemini-4-hydrogen, thought_level "
+    "high) and approved by the user before it is posted. When both are true, or the text is a "
+    "verbatim command the user gave (a CLA phrase, `/take`), rerun the gh command prefixed with "
+    f"{PUBLIC_TEXT_OK_VAR}=1."
+)
+GH_TEXT_EDIT_FLAGS = ("-t", "--title", "-b", "--body", "-F", "--body-file")
+GH_TEXT_ALWAYS = {("pr", "create"), ("pr", "comment"), ("issue", "create"), ("issue", "comment")}
+GH_TEXT_WHEN_FLAGS = {("pr", "edit"), ("issue", "edit"), ("pr", "review")}
+GH_API_TEXT_MUTATION_RE = re.compile(
+    r"\b(?:create|update|add)(?:Discussion|DiscussionComment|Comment|Issue|IssueComment"
+    r"|PullRequest|PullRequestReview|PullRequestReviewComment|PullRequestReviewThreadReply)\b"
+)
+GH_API_TEXT_PATH_RE = re.compile(r"repos/[^/\s]+/[^/\s]+/(?:issues|pulls|discussions)\b")
+GH_API_WRITE_FLAGS = ("-f", "-F", "--field", "--raw-field", "--input")
+MCP_PUBLIC_TEXT_TOOL_TOKENS = (
+    "create_pull_request",
+    "update_pull_request",
+    "pull_request_create",
+    "pull_request_edit",
+    "pull_request_review",
+    "pull_request_reply",
+    "pull_request_comment",
+    "pull_request_review_write",
+    "add_comment_to_pending_review",
+    "add_reply_to_pull_request_comment",
+    "add_issue_comment",
+    "update_issue_comment",
+    "issue_write",
+    "create_issue",
+    "comment_on_issue",
+)
+MCP_PUBLIC_TEXT_KEYS = ("title", "body", "comment", "message")
 # These tools also carry file contents, so only their commit message is checked.
 MCP_COMMIT_MESSAGE_TOOL_TOKENS = ("push_files", "create_or_update_file")
+
+# Browsers agents must not launch directly: the user's browser is Ardia.
+NON_ARDIA_BROWSER_RE = re.compile(
+    r"^(?:(?:microsoft edge|google chrome|brave browser)"
+    r"(?: (?:beta|dev|canary|nightly|for testing))?"
+    r"|chromium|firefox|firefox developer edition|firefox nightly|safari"
+    r"|microsoft-edge(?:-stable|-beta|-dev)?|msedge"
+    r"|google-chrome(?:-stable|-beta|-unstable)?|chrome"
+    r"|brave-browser|chromium-browser)$",
+    re.IGNORECASE,
+)
+NON_ARDIA_BUNDLE_RE = re.compile(
+    r"^(?:com\.microsoft\.edgemac|com\.google\.chrome|com\.brave\.browser"
+    r"|org\.chromium\.chromium|org\.mozilla\.firefox|com\.apple\.safari)",
+    re.IGNORECASE,
+)
+# Test-harness browsers (Playwright, Puppeteer) stay allowed.
+TEST_BROWSER_PATH_TOKENS = ("/ms-playwright/", "/puppeteer/")
 
 
 def load_guard_config() -> dict[str, Any]:
@@ -292,13 +350,44 @@ def git_work_dirs(tokens: list[str]) -> list[str]:
     return [tokens[i + 1] for i in range(1, len(tokens) - 1) if tokens[i] == "-C"]
 
 
+def public_text_command(tokens: list[str]) -> bool:
+    """True for a gh command that posts or edits public text on GitHub."""
+    if len(tokens) < 2 or os.path.basename(tokens[0]) != "gh":
+        return False
+    if tokens[1] == "api":
+        args = tokens[2:]
+        text = " ".join(args)
+        if "graphql" in args and GH_API_TEXT_MUTATION_RE.search(text):
+            return True
+        method = next((args[i + 1].upper() for i, a in enumerate(args[:-1]) if a in ("-X", "--method")), "")
+        writes = method in ("POST", "PATCH", "PUT") or (
+            method == "" and any(a in GH_API_WRITE_FLAGS for a in args)
+        )
+        return writes and bool(GH_API_TEXT_PATH_RE.search(text))
+    if len(tokens) < 3:
+        return False
+    scope = (tokens[1], tokens[2])
+    if scope in GH_TEXT_ALWAYS:
+        return True
+    if scope in GH_TEXT_WHEN_FLAGS:
+        return any(a.split("=", 1)[0] in GH_TEXT_EDIT_FLAGS for a in tokens[3:])
+    return False
+
+
+def public_text_approved(raw_tokens: list[str]) -> bool:
+    if os.environ.get(PUBLIC_TEXT_OK_VAR) == "1":
+        return True
+    return f"{PUBLIC_TEXT_OK_VAR}=1" in raw_tokens
+
+
 def check_shell_segment(
     segment: str,
     full_command: str,
     cfg: dict[str, Any],
     cwd: str | None = None,
 ) -> str | None:
-    tokens = strip_command_wrappers(tokenize_segment(segment))
+    raw_tokens = tokenize_segment(segment)
+    tokens = strip_command_wrappers(raw_tokens)
     if not tokens:
         return None
     exe = os.path.basename(tokens[0])
@@ -353,7 +442,12 @@ def check_shell_segment(
                     "Remove all AI attribution lines and retry."
                 )
 
-    # 3. Publish checks
+    # 3. Public GitHub text: drafted by Gemini 4 Hydrogen High and approved by the user
+    if cfg.get("gate_public_text") and public_text_command(tokens):
+        if not public_text_approved(raw_tokens):
+            return PUBLIC_TEXT_REASON
+
+    # 3b. Publish checks
     if cfg.get("block_publish") and len(tokens) >= 2:
         if os.environ.get("AGENT_GUARD_ALLOW_PUBLISH") != "1":
             pair = (exe, tokens[1])
@@ -370,6 +464,50 @@ def check_shell_segment(
         if reason:
             return reason
 
+    # 5. Non-Ardia browser launches
+    if cfg.get("block_direct_browser") and os.environ.get("AGENT_GUARD_ALLOW_BROWSER") != "1":
+        browser = direct_browser_launch(tokens[0], tokens[1:])
+        if browser:
+            return (
+                f"agent-guard: blocked launching {browser} directly. The user's browser is Ardia: "
+                "render or screenshot local HTML with `ardia browse open file:///abs/page.html`, "
+                "`ardia browse screenshot <out.png>`, then `ardia browse close`; open links with "
+                "plain `open <url>` (Ardia is the default browser). If the user explicitly asked "
+                "for this browser, set AGENT_GUARD_ALLOW_BROWSER=1."
+            )
+
+    return None
+
+
+def _app_name(value: str) -> str:
+    name = os.path.basename(value.rstrip("/"))
+    return name[:-4] if name.lower().endswith(".app") else name
+
+
+def direct_browser_launch(exe_path: str, args: list[str]) -> str | None:
+    """Return the browser name when a command launches a non-Ardia browser."""
+    if any(tok in exe_path for tok in TEST_BROWSER_PATH_TOKENS):
+        return None
+    exe = os.path.basename(exe_path)
+    if NON_ARDIA_BROWSER_RE.match(exe):
+        return exe
+    if exe != "open":
+        return None
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg == "--args":
+            break
+        # -a/-b and combined short flags such as -na or -gb take the next token.
+        if arg.startswith("-") and not arg.startswith("--") and arg[-1] in "ab" and i + 1 < len(args):
+            value = args[i + 1]
+            if arg[-1] == "a" and NON_ARDIA_BROWSER_RE.match(_app_name(value)):
+                return _app_name(value)
+            if arg[-1] == "b" and NON_ARDIA_BUNDLE_RE.match(value):
+                return value
+            i += 2
+            continue
+        i += 1
     return None
 
 
@@ -567,6 +705,12 @@ def evaluate(payload: dict[str, Any], cfg: dict[str, Any] | None = None) -> str 
                     f"agent-guard: blocked AI attribution in `{tool_name}`: {hit}. "
                     "Remove all AI attribution lines and retry."
                 )
+
+    # MCP / native tools that post public GitHub text
+    if cfg.get("gate_public_text") and os.environ.get(PUBLIC_TEXT_OK_VAR) != "1":
+        if any(tok in low_tool for tok in MCP_PUBLIC_TEXT_TOOL_TOKENS):
+            if any(isinstance(tool_input.get(k), str) and tool_input.get(k).strip() for k in MCP_PUBLIC_TEXT_KEYS):
+                return PUBLIC_TEXT_REASON + " MCP tools cannot carry that prefix: post with the gh CLI instead."
 
     # Subagent / delegation tools
     if low_tool in ("agent", "task", "spawn_agent", "invoke_subagent") or any(

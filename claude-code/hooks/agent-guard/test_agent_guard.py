@@ -46,6 +46,7 @@ class AgentGuardTests(unittest.TestCase):
         self.assertIn("AI attribution", reason)
 
     def test_blocks_attribution_in_message_file(self) -> None:
+        self.cfg["gate_public_text"] = False
         with tempfile.TemporaryDirectory() as tmp:
             os.mkdir(os.path.join(tmp, "repo"))
             for rel in ("msg.txt", os.path.join("repo", "inner.txt")):
@@ -132,6 +133,86 @@ class AgentGuardTests(unittest.TestCase):
             self.assertIsNone(self._eval("Bash", {"command": "git reset --hard"}))
         with mock.patch.dict(os.environ, {"AGENT_GUARD_ALLOW_PUBLISH": "1"}):
             self.assertIsNone(self._eval("Bash", {"command": "npm publish"}))
+
+    # --- Public GitHub text gate ---
+
+    def test_gates_public_text_until_approved(self) -> None:
+        gated = [
+            'gh pr create --title "Fix x" --body-file body.md',
+            "gh issue comment 12 --body 'Thanks!'",
+            'gh pr edit 5 --title "New title"',
+            "gh issue edit 5 --body=hi",
+            'gh pr review 5 --comment -b "Looks good"',
+            "gh api graphql -f query='mutation{ createDiscussion(input:{}){ discussion{ id } } }'",
+            "gh api graphql -f query='mutation{ updateDiscussion(input:{}){ discussion{ id } } }'",
+            "gh api repos/o/r/issues/5/comments -f body=hi",
+            "gh api -X PATCH repos/o/r/pulls/5 -f title=x",
+            "cd repo && gh issue create --title t --body b",
+        ]
+        for cmd in gated:
+            reason = self._eval("Bash", {"command": cmd})
+            self.assertIsNotNone(reason, cmd)
+            self.assertIn("Gemini 4 Hydrogen High", reason)
+        for cmd in gated:
+            self.assertIsNone(self._eval("Bash", {"command": "AGENT_GUARD_PUBLIC_TEXT_OK=1 " + cmd.split("&& ")[-1]}), cmd)
+        with mock.patch.dict(os.environ, {"AGENT_GUARD_PUBLIC_TEXT_OK": "1"}):
+            self.assertIsNone(self._eval("Bash", {"command": gated[0]}))
+
+    def test_public_text_gate_leaves_reads_and_label_edits_alone(self) -> None:
+        for cmd in (
+            "gh pr view 5 --json title",
+            "gh issue list --author @me",
+            "gh pr edit 5 --add-label bug",
+            "gh pr checks 5",
+            "gh api repos/o/r/issues/5/comments",
+            "gh api graphql -f query='{ repository(owner:\"o\", name:\"r\"){ id } }'",
+            "gh pr review 5 --approve",
+        ):
+            self.assertIsNone(self._eval("Bash", {"command": cmd}), cmd)
+
+    def test_gates_public_text_in_mcp_tools(self) -> None:
+        reason = self._eval("mcp__github__add_issue_comment", {"owner": "o", "repo": "r", "issue_number": 1, "body": "hi"})
+        self.assertIsNotNone(reason)
+        self.assertIn("gh CLI", reason)
+        self.assertIsNotNone(self._eval("mcp__t3-code__comment_on_issue", {"body": "hi"}))
+        self.assertIsNone(self._eval("mcp__github__pull_request_read", {"owner": "o", "repo": "r", "pullNumber": 1}))
+        self.assertIsNone(self._eval("mcp__github__update_pull_request", {"owner": "o", "repo": "r", "pullNumber": 1, "state": "closed"}))
+
+    # --- Non-Ardia browser checks ---
+
+    def test_blocks_direct_non_ardia_browser_launch(self) -> None:
+        edge = (
+            'cd /tmp && "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge" '
+            "--headless=new --screenshot=out.png file:///tmp/page.html"
+        )
+        reason = self._eval("Bash", {"command": edge})
+        self.assertIsNotNone(reason)
+        self.assertIn("ardia browse", reason)
+        self.assertIsNotNone(
+            self._eval("Bash", {"command": "/Applications/Brave\\ Browser.app/Contents/MacOS/Brave\\ Browser --headless"})
+        )
+        self.assertIsNotNone(self._eval("Bash", {"command": 'open -na "Google Chrome" --args --headless'}))
+        self.assertIsNotNone(self._eval("Bash", {"command": "open -a Safari https://example.com"}))
+        self.assertIsNotNone(self._eval("Bash", {"command": "open -a '/Applications/Brave Browser.app' page.html"}))
+        self.assertIsNotNone(self._eval("Bash", {"command": "open -b com.microsoft.edgemac page.html"}))
+        self.assertIsNotNone(self._eval("exec_command", {"cmd": "google-chrome --headless --dump-dom x"}))
+
+    def test_allows_ardia_default_open_and_test_browsers(self) -> None:
+        self.assertIsNone(self._eval("Bash", {"command": "ardia browse open file:///tmp/page.html"}))
+        self.assertIsNone(self._eval("Bash", {"command": "open https://example.com"}))
+        self.assertIsNone(self._eval("Bash", {"command": "open -a Ardia page.html"}))
+        self.assertIsNone(self._eval("Bash", {"command": "brew uninstall --cask microsoft-edge"}))
+        self.assertIsNone(self._eval("Bash", {"command": 'grep -r "Microsoft Edge" ~/Library'}))
+        self.assertIsNone(
+            self._eval(
+                "Bash",
+                {"command": "~/Library/Caches/ms-playwright/chromium-1228/chrome-mac/Chromium.app/Contents/MacOS/Chromium"},
+            )
+        )
+
+    def test_allow_override_env_for_browser(self) -> None:
+        with mock.patch.dict(os.environ, {"AGENT_GUARD_ALLOW_BROWSER": "1"}):
+            self.assertIsNone(self._eval("Bash", {"command": "open -a Safari https://example.com"}))
 
     # --- Model, effort, and service_tier checks ---
 

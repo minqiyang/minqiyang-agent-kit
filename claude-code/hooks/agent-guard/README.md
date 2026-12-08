@@ -9,6 +9,8 @@ A `PreToolUse` hook for Claude Code, Codex, and Antigravity that blocks recurrin
 - **No AI attribution**: blocks `git commit`, `git tag`, `gh pr`, `gh issue`, `gh release`, and PR or issue MCP tool calls whose text includes AI trailers (`Co-Authored-By:` naming an AI tool or model, `Generated with`, `Claude-Session:`, or `🤖`). The hook also reads the file that `-F`, `--file`, `--body-file`, or `--notes-file` names. For MCP tools that push files, it checks only the commit message.
 - **Destructive and bypass commands**: blocks `git push --force`, `git push -f`, `git push --mirror`, `git reset --hard`, `gh pr merge --admin`, `gh pr merge --bypass-checks`, and package publish commands (`npm`, `pnpm`, `yarn`, `cargo`, `uv`, `poetry`, and `twine`).
 - **Model and effort rules**: blocks banned model substrings (default: `sonnet`), banned reasoning efforts (default: `low` and `max`), and non-default Codex `service_tier` values on subagent calls, delegation tools, and `claude` or `codex` CLI invocations.
+- **Ardia only**: blocks shell commands that launch another browser directly, either its binary (for example headless Microsoft Edge or Google Chrome screenshots) or `open -a`/`open -b` with that browser. The denial points the agent to `ardia browse open file://…` and `ardia browse screenshot`. Plain `open <url>`, Ardia itself, and Playwright or Puppeteer test browsers stay allowed.
+- **Public GitHub text**: blocks `gh pr create`, `gh pr comment`, `gh issue create`, `gh issue comment`, `gh pr edit`, `gh issue edit`, and `gh pr review` when they carry a title or body, `gh api` calls that write to issues, pull requests, or discussions, and MCP tools that post that text. The denial says that Gemini 4 Hydrogen High must draft the text and the user must approve it. To post after both steps, rerun the `gh` command with the prefix `AGENT_GUARD_PUBLIC_TEXT_OK=1`. MCP tools cannot carry the prefix, so post with the `gh` CLI. Reads and label edits stay allowed.
 
 On input that the hook does not recognize, it exits `0` with no output so it does not break a session.
 
@@ -57,6 +59,8 @@ All settings are optional. Place a JSON file at `~/.config/agent-guard/policy.js
     "block_destructive_git": true,
     "block_merge_bypass": true,
     "block_publish": true,
+    "block_direct_browser": true,
+    "gate_public_text": true,
     "banned_models": ["sonnet"],
     "banned_efforts": ["low", "max"],
     "codex_required_service_tier": "default"
@@ -69,6 +73,8 @@ Environment overrides for explicitly authorized one-off commands:
 - `AGENT_GUARD_DISABLE=1`: turns all checks off for the process.
 - `AGENT_GUARD_ALLOW_FORCE=1`: permits `git push --force` and `git reset --hard` for that command.
 - `AGENT_GUARD_ALLOW_PUBLISH=1`: permits package publish commands for that command.
+- `AGENT_GUARD_ALLOW_BROWSER=1`: permits launching a non-Ardia browser for that command.
+- `AGENT_GUARD_PUBLIC_TEXT_OK=1`: permits a `gh` command that posts public GitHub text. Set it in the environment or as a prefix on the command.
 - `--exit-code-2`: prints the denial reason to stderr and exits `2` instead of printing Claude Code JSON output. Antigravity events ignore this flag.
 
 ## Test
