@@ -2,11 +2,11 @@
 """Deterministic linter for local AI coding agent configs and rule files.
 
 Reads a JSON policy file (default: ~/.config/agent-guard/policy.json) and checks:
-  1. Global AGENTS.md line and word budgets plus required symlinks.
-  2. Skill symlink parity and disallowed conflicting skills.
+  1. Global AGENTS.md line budget, optional word budget, and required symlinks.
+  2. Skill symlink parity, dangling skill links, and disallowed conflicting skills.
   3. Bidirectional CLAUDE.md / AGENTS.md symlinks across project folders.
   4. Claude settings.json and Codex config.toml / hooks.json / default.rules alignment.
-  5. Stale references to inactive hooks in project rule files.
+  5. Stale references to inactive hooks in project rule files, and to retired tools in rule files and skills.
   6. Rule-to-Enforcer table presence and script path resolution.
 
 Requires Python 3.11+ (uses stdlib tomllib only). Exits 0 on pass, 1 on violations.
@@ -64,9 +64,11 @@ def check_agents_md(cfg: dict[str, Any], override_path: Path | None = None) -> l
     lines = text.count("\n") + (0 if text.endswith("\n") or not text else 1)
     words = len(text.split())
     max_lines = int(cfg.get("max_lines", 50))
-    max_words = int(cfg.get("max_words", 450))
+    max_words = cfg.get("max_words", 450)
+    word_limit = "no word limit" if max_words is None else f"{max_words} words"
+    words_part = f"{words} words (no word limit)" if max_words is None else f"{words}/{max_words} words"
 
-    if lines > max_lines or words > max_words:
+    if lines > max_lines or (max_words is not None and words > int(max_words)):
         findings.append(
             Finding(
                 check="agents_md_budget",
@@ -74,7 +76,7 @@ def check_agents_md(cfg: dict[str, Any], override_path: Path | None = None) -> l
                 path=str(target),
                 message=(
                     f"Prose budget exceeded: {lines} lines / {words} words "
-                    f"(limit: {max_lines} lines / {max_words} words)."
+                    f"(limit: {max_lines} lines / {word_limit})."
                 ),
                 fix="Move enforceable rules to hooks/config, duplicate triggers to skills, or project rules to project files.",
             )
@@ -85,7 +87,7 @@ def check_agents_md(cfg: dict[str, Any], override_path: Path | None = None) -> l
                 check="agents_md_budget",
                 status="PASS",
                 path=str(target),
-                message=f"Within budget: {lines}/{max_lines} lines, {words}/{max_words} words.",
+                message=f"Within budget: {lines}/{max_lines} lines, {words_part}.",
             )
         )
 
@@ -138,7 +140,29 @@ def _list_skills(directory: Path, ignore: set[str]) -> dict[str, Path]:
     return out
 
 
-def check_skills(cfg: dict[str, Any]) -> list[Finding]:
+def _list_nested_skills(directory: Path, ignore: set[str]) -> dict[str, Path]:
+    out: dict[str, Path] = {}
+    for name in sorted(ignore):
+        for skill_md in sorted((directory / name).glob("**/SKILL.md")):
+            out[skill_md.parent.name] = skill_md.parent
+    return out
+
+
+def _hidden_claude_skills(cfg: dict[str, Any]) -> set[str]:
+    path = expand(cfg["path"])
+    if not path.is_file():
+        return set()
+    overrides = json.loads(path.read_text(encoding="utf-8")).get("skillOverrides")
+    if not isinstance(overrides, dict):
+        return set()
+    return {
+        name.rsplit(":", 1)[-1]
+        for name, mode in overrides.items()
+        if mode in ("off", "user-invocable-only")
+    }
+
+
+def check_skills(cfg: dict[str, Any], hidden: frozenset[str] | set[str] = frozenset()) -> list[Finding]:
     findings: list[Finding] = []
     canonical_dir = expand(cfg["canonical_dir"])
     ignore = set(cfg.get("ignore", ["synced"]))
@@ -153,12 +177,14 @@ def check_skills(cfg: dict[str, Any]) -> list[Finding]:
         ]
 
     canonical_skills = _list_skills(canonical_dir, ignore)
-    all_active_by_dir: dict[Path, dict[str, Path]] = {canonical_dir: canonical_skills}
+    canonical_active = {**canonical_skills, **_list_nested_skills(canonical_dir, ignore)}
+    all_active_by_dir: dict[Path, dict[str, Path]] = {canonical_dir: canonical_active}
 
     for mirror_str in cfg.get("mirror_dirs", []):
         mirror_dir = expand(mirror_str)
         mirror_skills = _list_skills(mirror_dir, ignore)
-        all_active_by_dir[mirror_dir] = mirror_skills
+        nested = {n: p for n, p in _list_nested_skills(mirror_dir, ignore).items() if n not in hidden}
+        all_active_by_dir[mirror_dir] = {**mirror_skills, **nested}
 
         missing: list[str] = []
         non_symlinks: list[str] = []
@@ -203,7 +229,35 @@ def check_skills(cfg: dict[str, Any]) -> list[Finding]:
     # An agent that loads an extra folder also loads the canonical folder.
     for extra_str in cfg.get("extra_dirs", []):
         extra_dir = expand(extra_str)
-        all_active_by_dir[extra_dir] = {**canonical_skills, **_list_skills(extra_dir, ignore)}
+        all_active_by_dir[extra_dir] = {
+            **canonical_active,
+            **_list_skills(extra_dir, ignore),
+            **_list_nested_skills(extra_dir, ignore),
+        }
+
+    link_dirs = [
+        canonical_dir,
+        *(expand(d) for key in ("mirror_dirs", "extra_dirs", "link_check_dirs") for d in cfg.get(key, [])),
+    ]
+    for link_dir in dict.fromkeys(link_dirs):
+        dangling = (
+            sorted(e.name for e in link_dir.iterdir() if e.is_symlink() and not e.exists())
+            if link_dir.is_dir()
+            else []
+        )
+        findings.append(
+            Finding(
+                check="skill_links",
+                status="FAIL" if dangling else "PASS",
+                path=str(link_dir),
+                message=(
+                    f"Dangling skill links in {link_dir}: {', '.join(dangling)}."
+                    if dangling
+                    else f"No dangling skill links in {link_dir}."
+                ),
+                fix="Remove each dangling link, or restore the skill it points to." if dangling else None,
+            )
+        )
 
     for pair in cfg.get("conflicts", []):
         if len(pair) != 2:
@@ -582,12 +636,7 @@ def check_antigravity_hooks(cfg: dict[str, Any]) -> list[Finding]:
     return findings
 
 
-def check_stale_hooks(
-    checks: list[dict[str, str]],
-    project_dirs: list[str],
-    active_hook_cmds: list[str],
-) -> list[Finding]:
-    findings: list[Finding] = []
+def _rule_files(project_dirs: list[str]) -> list[Path]:
     seen_real: set[str] = set()
     rule_files: list[Path] = []
     for d_str in project_dirs:
@@ -599,6 +648,48 @@ def check_stale_hooks(
                 if real not in seen_real:
                     seen_real.add(real)
                     rule_files.append(p)
+    return rule_files
+
+
+def check_retired_tools(
+    cfg: dict[str, Any],
+    project_dirs: list[str],
+    global_rule_files: list[Path],
+) -> list[Finding]:
+    findings: list[Finding] = []
+    files = [f for f in global_rule_files if f.is_file()] + _rule_files(project_dirs)
+    for d_str in cfg.get("skill_dirs", []):
+        files.extend(sorted(expand(d_str).glob("*/SKILL.md")))
+
+    qualified = re.compile(r"\bretired\b|\barchived\b|\bno longer\b", re.IGNORECASE)
+    for token in cfg.get("tokens", []):
+        hits: list[str] = []
+        for f in files:
+            for lineno, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
+                if token.lower() in line.lower() and not qualified.search(line):
+                    hits.append(f"{f}:{lineno}")
+        findings.append(
+            Finding(
+                check="retired_tool_refs",
+                status="FAIL" if hits else "PASS",
+                message=(
+                    f"Retired tool '{token}' still named in: {', '.join(hits)}."
+                    if hits
+                    else f"No references to retired tool '{token}'."
+                ),
+                fix="Name the tool that replaced it, or say on that line that the tool is retired." if hits else None,
+            )
+        )
+    return findings
+
+
+def check_stale_hooks(
+    checks: list[dict[str, str]],
+    project_dirs: list[str],
+    active_hook_cmds: list[str],
+) -> list[Finding]:
+    findings: list[Finding] = []
+    rule_files = _rule_files(project_dirs)
 
     for item in checks:
         token = item["token"]
@@ -779,7 +870,8 @@ def run_all_checks(
     if "agents_md" in policy:
         findings.extend(check_agents_md(policy["agents_md"], override_path=override_agents_md))
     if "skills" in policy:
-        findings.extend(check_skills(policy["skills"]))
+        hidden = _hidden_claude_skills(policy["claude"]) if "claude" in policy else set()
+        findings.extend(check_skills(policy["skills"], hidden))
     project_dirs = policy.get("project_rule_dirs", [])
     if project_dirs:
         findings.extend(check_project_rule_pairs(project_dirs))
@@ -797,6 +889,9 @@ def run_all_checks(
         findings.extend(check_antigravity_hooks(policy["antigravity"]))
     if "stale_hook_checks" in policy:
         findings.extend(check_stale_hooks(policy["stale_hook_checks"], project_dirs, active_hooks))
+    if "retired_tool_checks" in policy:
+        global_rules = [expand(policy["agents_md"]["path"])] if "agents_md" in policy else []
+        findings.extend(check_retired_tools(policy["retired_tool_checks"], project_dirs, global_rules))
     if "scheduled_tasks" in policy:
         findings.extend(check_scheduled_tasks(policy["scheduled_tasks"]))
     if "rule_enforcer_table" in policy:

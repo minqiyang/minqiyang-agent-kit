@@ -280,6 +280,45 @@ class AgentConfigLintTests(unittest.TestCase):
             sched_fails = [f for f in findings if f.check == "scheduled_tasks" and f.status == "FAIL"]
             self.assertEqual(len(sched_fails), 3, f"Expected 3 scheduled_tasks failures, got {sched_fails}")
 
+    def test_word_limit_is_optional(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            policy = self._make_clean_env(Path(tmp))
+            policy["agents_md"]["max_words"] = None
+            Path(policy["agents_md"]["path"]).write_text("word " * 500 + "\n", encoding="utf-8")
+
+            failed = [f.check for f in lint.run_all_checks(policy) if f.status == "FAIL"]
+            self.assertEqual(failed, [])
+
+    def test_catches_synced_conflict_dangling_link_and_retired_tool(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            policy = self._make_clean_env(root)
+            canonical = Path(policy["skills"]["canonical_dir"])
+            mirror = Path(policy["skills"]["mirror_dirs"][0])
+            policy["skills"]["conflicts"] = [["ardia", "built-in-browser"]]
+            policy["retired_tool_checks"] = {"tokens": ["ego-browser"], "skill_dirs": [str(canonical)]}
+
+            def failed_checks() -> list[str]:
+                return sorted(f.check for f in lint.run_all_checks(policy) if f.status == "FAIL")
+
+            self.assertEqual(failed_checks(), [])
+
+            synced_skill = mirror / "synced" / "bucket" / "built-in-browser"
+            synced_skill.mkdir(parents=True)
+            (synced_skill / "SKILL.md").write_text("---\nname: built-in-browser\n---\n", encoding="utf-8")
+            (mirror / "gone").symlink_to(root / "missing-skill")
+            (canonical / "ardia" / "SKILL.md").write_text(
+                "Open pages with ego-browser.\nThe retired ego-browser tool is not installed.\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(failed_checks(), ["retired_tool_refs", "skill_conflicts", "skill_links"])
+
+            settings = Path(policy["claude"]["path"])
+            data = json.loads(settings.read_text(encoding="utf-8"))
+            data["skillOverrides"] = {"anthropic-skills:built-in-browser": "off"}
+            settings.write_text(json.dumps(data), encoding="utf-8")
+            self.assertEqual(failed_checks(), ["retired_tool_refs", "skill_links"])
+
 
 if __name__ == "__main__":
     unittest.main()
