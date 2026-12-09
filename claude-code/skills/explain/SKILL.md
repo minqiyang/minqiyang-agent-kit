@@ -16,7 +16,7 @@ The user reads replies in a desktop chat UI (Claude desktop app, T3 Code, Codex,
 Decide this before you write any formula.
 
 - Desktop UI: Claude desktop app (`CLAUDE_CODE_ENTRYPOINT=claude-desktop`), T3 Code, Codex desktop, or Antigravity UI. The chat renders `$...$` and `$$...$$`. Use the "Formula format" and "Preflight check" sections below.
-- Terminal: plain-text CLI sessions (for example `claude` or `codex` CLI in Rex, ghostty, or a herdr pane). Output is plain text and LaTeX does not render. Use the "Terminal format" section instead. Do not write `$`, `\frac`, `\sqrt` or other LaTeX commands there.
+- Terminal: plain-text CLI sessions (for example `claude` or `codex` CLI in Rex or ghostty). Output is plain text and LaTeX does not render. Use the "Terminal format" section instead. Do not write `$`, `\frac`, `\sqrt` or other LaTeX commands there.
 
 ## Terminal format
 
