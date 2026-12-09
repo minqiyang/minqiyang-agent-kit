@@ -56,7 +56,10 @@ Pick the register that fits the interaction.
   - No local paths such as `/Users/<name>/...`, email addresses, or other personal details.
   - No unverified claims. Check every number, link, version, and quote before it goes into the post.
 - **Ask before posting.** External GitHub posts, comments, and edits still require explicit user approval.
-- **Gemini 4 Hydrogen High writes the words.** Any agent may do the analysis, testing, and fact gathering, but the text of every issue, PR (title and body), comment, review reply, and discussion post is drafted by Gemini 4 Hydrogen High (T3 `delegate_task`: provider `antigravity`, model `gemini-4-hydrogen`, `thought_level` `high`). Give it the verified facts and these rules, then check its draft for facts and readability, show it to the user, and post only after approval. `agent_guard.py` denies `gh` text posts until you rerun them with `AGENT_GUARD_PUBLIC_TEXT_OK=1`; set it only when both steps are done.
+- **Gemini 4 Hydrogen High drafts the long posts.** Any agent may do the analysis, testing, and fact gathering. A long post is a new issue, a PR title and body, a discussion post, or a comment or review of more than one short paragraph. Its text is drafted by Gemini 4 Hydrogen High (T3 `delegate_task`: provider `antigravity`, model `gemini-4-hydrogen`, `thought_level` `high`). Give it the verified facts and these rules, then check its draft for facts and readability.
+  - Write a short reply yourself: a few sentences, such as an answer, a thanks, or a status line.
+  - A project rule that names another writer wins.
+  - Every post, long or short, is shown to the user and posted only after approval. `agent_guard.py` denies `gh` text posts until you rerun them with `AGENT_GUARD_PUBLIC_TEXT_OK=1`; set it only after the user approved the exact text.
 
 ## Worked examples
 

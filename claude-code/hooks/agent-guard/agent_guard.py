@@ -117,13 +117,15 @@ MCP_TEXT_TOOL_TOKENS = (
     "create_release",
     "git_commit",
 )
-# Public GitHub text must be drafted by Gemini 4 Hydrogen High and approved by the user.
+# Public GitHub text needs the user's approval; Gemini 4 Hydrogen High drafts the long posts.
 PUBLIC_TEXT_OK_VAR = "AGENT_GUARD_PUBLIC_TEXT_OK"
 PUBLIC_TEXT_REASON = (
-    "agent-guard: public GitHub text (issue, PR, comment, review, discussion) must be drafted "
-    "by Gemini 4 Hydrogen High (T3 delegate_task: antigravity, gemini-4-hydrogen, thought_level "
-    "high) and approved by the user before it is posted. When both are true, or the text is a "
-    "verbatim command the user gave (a CLA phrase, `/take`), rerun the gh command prefixed with "
+    "agent-guard: public GitHub text (issue, PR, comment, review, discussion) needs the user's "
+    "approval of the exact text before it is posted. A long post (a new issue, a PR description, "
+    "a discussion post) is also drafted by Gemini 4 Hydrogen High (T3 delegate_task: antigravity, "
+    "gemini-4-hydrogen, thought_level high) unless a project rule names another writer; a short "
+    "reply needs only the approval. When that holds, or the text is a verbatim command the user "
+    "gave (a CLA phrase, `/take`), rerun the gh command prefixed with "
     f"{PUBLIC_TEXT_OK_VAR}=1."
 )
 GH_TEXT_EDIT_FLAGS = ("-t", "--title", "-b", "--body", "-F", "--body-file")
@@ -442,7 +444,7 @@ def check_shell_segment(
                     "Remove all AI attribution lines and retry."
                 )
 
-    # 3. Public GitHub text: drafted by Gemini 4 Hydrogen High and approved by the user
+    # 3. Public GitHub text: approved by the user; long posts drafted by Gemini 4 Hydrogen High
     if cfg.get("gate_public_text") and public_text_command(tokens):
         if not public_text_approved(raw_tokens):
             return PUBLIC_TEXT_REASON
