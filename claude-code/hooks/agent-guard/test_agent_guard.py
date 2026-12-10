@@ -15,8 +15,6 @@ class AgentGuardTests(unittest.TestCase):
     def _eval(self, tool_name: str, tool_input: dict) -> str | None:
         return agent_guard.evaluate({"tool_name": tool_name, "tool_input": tool_input}, cfg=self.cfg)
 
-    # --- AI attribution checks ---
-
     def test_blocks_co_authored_by_claude_in_git_commit(self) -> None:
         cmd = 'git commit -m "feat: add guard\n\nCo-Authored-By: Claude Opus <noreply@anthropic.com>"'
         reason = self._eval("Bash", {"command": cmd})
@@ -111,8 +109,6 @@ class AgentGuardTests(unittest.TestCase):
         self.assertIsNone(self._eval("Bash", {"command": 'rg "Co-Authored-By: Claude" .' }))
         self.assertIsNone(self._eval("Bash", {"command": 'echo "Generated with Claude"'}))
 
-    # --- Destructive & bypass checks ---
-
     def test_blocks_force_push_hard_reset_admin_merge_and_publish(self) -> None:
         self.assertIsNotNone(self._eval("Bash", {"command": "git push --force origin main"}))
         self.assertIsNotNone(self._eval("Bash", {"command": "git -C /repo push -f"}))
@@ -133,8 +129,6 @@ class AgentGuardTests(unittest.TestCase):
             self.assertIsNone(self._eval("Bash", {"command": "git reset --hard"}))
         with mock.patch.dict(os.environ, {"AGENT_GUARD_ALLOW_PUBLISH": "1"}):
             self.assertIsNone(self._eval("Bash", {"command": "npm publish"}))
-
-    # --- Public GitHub text gate ---
 
     def test_gates_public_text_until_approved(self) -> None:
         gated = [
@@ -178,8 +172,6 @@ class AgentGuardTests(unittest.TestCase):
         self.assertIsNone(self._eval("mcp__github__pull_request_read", {"owner": "o", "repo": "r", "pullNumber": 1}))
         self.assertIsNone(self._eval("mcp__github__update_pull_request", {"owner": "o", "repo": "r", "pullNumber": 1, "state": "closed"}))
 
-    # --- Non-Ardia browser checks ---
-
     def test_blocks_direct_non_ardia_browser_launch(self) -> None:
         edge = (
             'cd /tmp && "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge" '
@@ -213,8 +205,6 @@ class AgentGuardTests(unittest.TestCase):
     def test_allow_override_env_for_browser(self) -> None:
         with mock.patch.dict(os.environ, {"AGENT_GUARD_ALLOW_BROWSER": "1"}):
             self.assertIsNone(self._eval("Bash", {"command": "open -a Safari https://example.com"}))
-
-    # --- Model, effort, and service_tier checks ---
 
     def test_blocks_banned_model_effort_and_service_tier_in_delegation(self) -> None:
         self.assertIsNotNone(self._eval("Agent", {"model": "claude-sonnet-5-5", "prompt": "hi"}))
@@ -271,8 +261,6 @@ class AgentGuardTests(unittest.TestCase):
                 {"command": 'codex exec -c \'service_tier="default"\' -c model_reasoning_effort=high "check"'},
             )
         )
-
-    # --- Fail-safe & CLI entrypoint ---
 
     def test_ignores_unknown_or_malformed_input(self) -> None:
         self.assertEqual(agent_guard.main(["agent_guard.py"], io.StringIO("not-json")), 0)

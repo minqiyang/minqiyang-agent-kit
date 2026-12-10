@@ -1,4 +1,3 @@
-# ci_timing.py —— 在仓库目录下运行：python ci_timing.py
 import json, subprocess, statistics
 from collections import defaultdict
 from datetime import datetime
