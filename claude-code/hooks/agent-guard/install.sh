@@ -1,11 +1,4 @@
 #!/usr/bin/env bash
-# Install agent_guard.py into a Claude Code settings.json or Codex hooks.json file.
-#
-#   ./install.sh ~/.claude/settings.json
-#   ./install.sh ~/.codex/hooks.json
-#
-# Copies agent_guard.py to ~/.claude/hooks/, backs up the target JSON file, and adds one
-# PreToolUse hook entry if missing. Safe to run twice. Requires python3 and jq.
 set -euo pipefail
 
 if [ $# -ne 1 ]; then

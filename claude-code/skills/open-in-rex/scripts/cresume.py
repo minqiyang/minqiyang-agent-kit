@@ -69,8 +69,6 @@ def encode_claude_cwd(path: str) -> str:
     return re.sub(r"[^A-Za-z0-9]", "-", path)
 
 
-# --- Claude ---
-
 def claude_app_sessions():
     for path in glob.glob(os.path.join(CLAUDE_APP_STORE, "*", "*", "local_*.json")):
         try:
@@ -147,8 +145,6 @@ def resolve_claude(s, rest):
     cmd = ["claude", "--resume", s["id"], *rest]
     return name, cwd, cmd
 
-
-# --- Codex ---
 
 def codex_state_dbs():
     dbs = glob.glob(os.path.join(CODEX_HOME, "state_*.sqlite"))
@@ -289,8 +285,6 @@ def resolve_codex(s, rest):
     return name, cwd, cmd
 
 
-# --- Antigravity ---
-
 def parse_workspace_uris(raw: str):
     if not raw:
         return []
@@ -406,8 +400,6 @@ def resolve_agy(s, rest):
     cmd = ["agy", "--resume", s["id"], *rest]
     return name, cwd, cmd
 
-
-# --- Main ---
 
 def detect_current(agent: str = "auto"):
     for name, var in (("claude", "CLAUDE_CODE_SESSION_ID"), ("codex", "CODEX_THREAD_ID"),

@@ -9,7 +9,6 @@ import agent_config_lint as lint
 
 class AgentConfigLintTests(unittest.TestCase):
     def _make_clean_env(self, root: Path) -> dict:
-        # Global AGENTS.md + symlink
         codex_dir = root / ".codex"
         claude_dir = root / ".claude"
         agents_skills = root / ".agents" / "skills"
@@ -161,16 +160,13 @@ class AgentConfigLintTests(unittest.TestCase):
             root = Path(tmp)
             policy = self._make_clean_env(root)
 
-            # Exceed prose budget
             Path(policy["agents_md"]["path"]).write_text("word " * 500 + "\n", encoding="utf-8")
 
-            # Replace symlink with copied dir + add conflicting ego-browser skill
             mirror = Path(policy["skills"]["mirror_dirs"][0])
             (mirror / "ardia").unlink()
             (mirror / "ardia").mkdir()
             (Path(policy["skills"]["canonical_dir"]) / "ego-browser").mkdir()
 
-            # Remove project CLAUDE.md symlink
             (Path(policy["project_rule_dirs"][0]) / "CLAUDE.md").unlink()
 
             findings = lint.run_all_checks(policy)
@@ -185,7 +181,6 @@ class AgentConfigLintTests(unittest.TestCase):
             root = Path(tmp)
             policy = self._make_clean_env(root)
             proj = Path(policy["project_rule_dirs"][0])
-            # Reverse the pair: CLAUDE.md holds the text, AGENTS.md links to it.
             (proj / "CLAUDE.md").unlink()
             (proj / "AGENTS.md").rename(proj / "CLAUDE.md")
             (proj / "AGENTS.md").symlink_to("CLAUDE.md")
@@ -230,7 +225,6 @@ class AgentConfigLintTests(unittest.TestCase):
             root = Path(tmp)
             policy = self._make_clean_env(root)
 
-            # Downgrade subagent model & allow low effort
             cfg = Path(policy["codex"]["config_path"])
             cfg.write_text(
                 cfg.read_text(encoding="utf-8")
@@ -239,11 +233,9 @@ class AgentConfigLintTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            # Duplicate lines in default.rules
             rules = Path(policy["codex"]["rules_path"])
             rules.write_text(rules.read_text(encoding="utf-8") * 2, encoding="utf-8")
 
-            # Add stale reference to inactive coord-guard hook
             proj_claude = Path(policy["project_rule_dirs"][0]) / "CLAUDE.md"
             proj_claude.write_text("The coord-guard hook in settings.json blocks merges.\n", encoding="utf-8")
 

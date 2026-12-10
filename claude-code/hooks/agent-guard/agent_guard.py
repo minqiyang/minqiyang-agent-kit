@@ -1,19 +1,4 @@
 #!/usr/bin/env python3
-"""PreToolUse guard hook for Claude Code, Codex, and Antigravity.
-
-Deterministically blocks recurring policy violations before a tool runs:
-  1. AI attribution in git commits, git tags, GitHub PRs, issues, or releases.
-  2. Destructive or branch-bypass commands (git push --force/-f, git reset --hard,
-     gh pr merge --admin, package publish commands).
-  3. Disallowed model, reasoning effort, or Codex service_tier parameters in
-     subagent/delegation calls and CLI invocations.
-  4. Launching a browser other than Ardia directly from the shell (its binary, or
-     `open -a`/`-b`), for example headless Edge or Chrome screenshots.
-
-The hook exits 0 with no output on input it does not understand so it never breaks
-a session. Policy defaults can be customized via ~/.config/agent-guard/policy.json
-(or the path in AGENT_GUARD_POLICY).
-"""
 from __future__ import annotations
 
 import json
@@ -117,7 +102,6 @@ MCP_TEXT_TOOL_TOKENS = (
     "create_release",
     "git_commit",
 )
-# Public GitHub text needs the user's approval; Gemini 4 Hydrogen High drafts the long posts.
 PUBLIC_TEXT_OK_VAR = "AGENT_GUARD_PUBLIC_TEXT_OK"
 PUBLIC_TEXT_REASON = (
     "agent-guard: public GitHub text (issue, PR, comment, review, discussion) needs the user's "
@@ -158,7 +142,6 @@ MCP_PUBLIC_TEXT_KEYS = ("title", "body", "comment", "message")
 # These tools also carry file contents, so only their commit message is checked.
 MCP_COMMIT_MESSAGE_TOOL_TOKENS = ("push_files", "create_or_update_file")
 
-# Browsers agents must not launch directly: the user's browser is Ardia.
 NON_ARDIA_BROWSER_RE = re.compile(
     r"^(?:(?:microsoft edge|google chrome|brave browser)"
     r"(?: (?:beta|dev|canary|nightly|for testing))?"
@@ -173,7 +156,6 @@ NON_ARDIA_BUNDLE_RE = re.compile(
     r"|org\.chromium\.chromium|org\.mozilla\.firefox|com\.apple\.safari)",
     re.IGNORECASE,
 )
-# Test-harness browsers (Playwright, Puppeteer) stay allowed.
 TEST_BROWSER_PATH_TOKENS = ("/ms-playwright/", "/puppeteer/")
 
 
@@ -194,7 +176,6 @@ def load_guard_config() -> dict[str, Any]:
 
 
 def split_shell_segments(command: str) -> list[str]:
-    """Split a shell command on unquoted &&, ||, ;, |, or newline boundaries."""
     segments: list[str] = []
     buf: list[str] = []
     in_single = False
@@ -309,7 +290,6 @@ def git_subcommand(tokens: list[str]) -> tuple[str | None, list[str]]:
 
 
 def message_file_paths(args: list[str], long_flags: tuple[str, ...]) -> list[str]:
-    """Return the files that `-F` or one of long_flags names in args."""
     paths: list[str] = []
     i = 0
     while i < len(args):
@@ -329,7 +309,6 @@ def message_file_paths(args: list[str], long_flags: tuple[str, ...]) -> list[str
 
 
 def read_message_files(paths: list[str], base_dirs: list[str]) -> str:
-    """Return the text of the message files that exist and are small enough to read."""
     chunks: list[str] = []
     for raw in paths:
         if raw in ("", "-"):
@@ -353,7 +332,6 @@ def git_work_dirs(tokens: list[str]) -> list[str]:
 
 
 def public_text_command(tokens: list[str]) -> bool:
-    """True for a gh command that posts or edits public text on GitHub."""
     if len(tokens) < 2 or os.path.basename(tokens[0]) != "gh":
         return False
     if tokens[1] == "api":
@@ -395,7 +373,6 @@ def check_shell_segment(
     exe = os.path.basename(tokens[0])
     base_dirs = [d for d in (cwd, os.getcwd()) if d]
 
-    # 1. Git checks
     if exe == "git":
         sub, args = git_subcommand(tokens)
         if sub in ("commit", "tag") and cfg.get("block_ai_attribution"):
@@ -424,7 +401,6 @@ def check_shell_segment(
                         "Inspect `git status` and ask the user before discarding work."
                     )
 
-    # 2. GitHub CLI checks
     if exe == "gh" and len(tokens) >= 3:
         scope = (tokens[1], tokens[2])
         args = tokens[3:]
@@ -444,12 +420,10 @@ def check_shell_segment(
                     "Remove all AI attribution lines and retry."
                 )
 
-    # 3. Public GitHub text: approved by the user; long posts drafted by Gemini 4 Hydrogen High
     if cfg.get("gate_public_text") and public_text_command(tokens):
         if not public_text_approved(raw_tokens):
             return PUBLIC_TEXT_REASON
 
-    # 3b. Publish checks
     if cfg.get("block_publish") and len(tokens) >= 2:
         if os.environ.get("AGENT_GUARD_ALLOW_PUBLISH") != "1":
             pair = (exe, tokens[1])
@@ -460,13 +434,11 @@ def check_shell_segment(
                     "(or set AGENT_GUARD_ALLOW_PUBLISH=1 after approval)."
                 )
 
-    # 4. CLI model/effort/service_tier checks for claude and codex
     if exe in ("claude", "codex"):
         reason = check_cli_model_flags(exe, tokens[1:], cfg)
         if reason:
             return reason
 
-    # 5. Non-Ardia browser launches
     if cfg.get("block_direct_browser") and os.environ.get("AGENT_GUARD_ALLOW_BROWSER") != "1":
         browser = direct_browser_launch(tokens[0], tokens[1:])
         if browser:
@@ -487,7 +459,6 @@ def _app_name(value: str) -> str:
 
 
 def direct_browser_launch(exe_path: str, args: list[str]) -> str | None:
-    """Return the browser name when a command launches a non-Ardia browser."""
     if any(tok in exe_path for tok in TEST_BROWSER_PATH_TOKENS):
         return None
     exe = os.path.basename(exe_path)
@@ -500,7 +471,6 @@ def direct_browser_launch(exe_path: str, args: list[str]) -> str | None:
         arg = args[i]
         if arg == "--args":
             break
-        # -a/-b and combined short flags such as -na or -gb take the next token.
         if arg.startswith("-") and not arg.startswith("--") and arg[-1] in "ab" and i + 1 < len(args):
             value = args[i + 1]
             if arg[-1] == "a" and NON_ARDIA_BROWSER_RE.match(_app_name(value)):
@@ -655,7 +625,6 @@ def is_antigravity_payload(payload: Any) -> bool:
 
 
 def evaluate(payload: dict[str, Any], cfg: dict[str, Any] | None = None) -> str | None:
-    """Return a denial reason string, or None to allow the tool call."""
     if os.environ.get("AGENT_GUARD_DISABLE") == "1":
         return None
     if not isinstance(payload, dict):
@@ -675,7 +644,6 @@ def evaluate(payload: dict[str, Any], cfg: dict[str, Any] | None = None) -> str 
 
     low_tool = tool_name.lower()
 
-    # Shell tools
     if low_tool in SHELL_TOOLS:
         cmd = (
             tool_input.get("command")
@@ -692,7 +660,6 @@ def evaluate(payload: dict[str, Any], cfg: dict[str, Any] | None = None) -> str 
                 return reason
         return None
 
-    # MCP / native PR, issue, release, or commit tools
     if cfg.get("block_ai_attribution"):
         if any(tok in low_tool for tok in MCP_COMMIT_MESSAGE_TOOL_TOKENS):
             checked: Any = tool_input.get("message")
@@ -708,13 +675,11 @@ def evaluate(payload: dict[str, Any], cfg: dict[str, Any] | None = None) -> str 
                     "Remove all AI attribution lines and retry."
                 )
 
-    # MCP / native tools that post public GitHub text
     if cfg.get("gate_public_text") and os.environ.get(PUBLIC_TEXT_OK_VAR) != "1":
         if any(tok in low_tool for tok in MCP_PUBLIC_TEXT_TOOL_TOKENS):
             if any(isinstance(tool_input.get(k), str) and tool_input.get(k).strip() for k in MCP_PUBLIC_TEXT_KEYS):
                 return PUBLIC_TEXT_REASON + " MCP tools cannot carry that prefix: post with the gh CLI instead."
 
-    # Subagent / delegation tools
     if low_tool in ("agent", "task", "spawn_agent", "invoke_subagent") or any(
         tok in low_tool for tok in ("delegate_task", "swarm")
     ):

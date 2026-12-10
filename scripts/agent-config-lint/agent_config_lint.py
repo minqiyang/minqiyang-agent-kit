@@ -1,16 +1,4 @@
 #!/usr/bin/env python3
-"""Deterministic linter for local AI coding agent configs and rule files.
-
-Reads a JSON policy file (default: ~/.config/agent-guard/policy.json) and checks:
-  1. Global AGENTS.md line budget, optional word budget, and required symlinks.
-  2. Skill symlink parity, dangling skill links, and disallowed conflicting skills.
-  3. Bidirectional CLAUDE.md / AGENTS.md symlinks across project folders.
-  4. Claude settings.json and Codex config.toml / hooks.json / default.rules alignment.
-  5. Stale references to inactive hooks in project rule files, and to retired tools in rule files and skills.
-  6. Rule-to-Enforcer table presence and script path resolution.
-
-Requires Python 3.11+ (uses stdlib tomllib only). Exits 0 on pass, 1 on violations.
-"""
 from __future__ import annotations
 
 import argparse
@@ -29,7 +17,7 @@ DEFAULT_POLICY_PATH = "~/.config/agent-guard/policy.json"
 @dataclasses.dataclass
 class Finding:
     check: str
-    status: str  # "PASS" or "FAIL"
+    status: str
     message: str
     path: str | None = None
     fix: str | None = None
@@ -226,7 +214,6 @@ def check_skills(cfg: dict[str, Any], hidden: frozenset[str] | set[str] = frozen
                 )
             )
 
-    # An agent that loads an extra folder also loads the canonical folder.
     for extra_str in cfg.get("extra_dirs", []):
         extra_dir = expand(extra_str)
         all_active_by_dir[extra_dir] = {
@@ -326,7 +313,6 @@ def check_project_rule_pairs(dirs: list[str]) -> list[Finding]:
                 )
             )
         elif agents_md.is_symlink() or not claude_md.is_symlink():
-            # The rule text lives in AGENTS.md; CLAUDE.md only points to it.
             findings.append(
                 Finding(
                     check="project_rule_pairs",

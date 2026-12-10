@@ -1,12 +1,3 @@
-"""Unit tests for cresume.py.
-
-Run from this folder:
-  PYTHONDONTWRITEBYTECODE=1 python3 -m unittest test_cresume.py
-
-Every test runs against fixtures in a temporary folder. The module path
-constants and the session environment variables are patched, so the tests
-never read the real session stores and never start a real CLI.
-"""
 import contextlib
 import io
 import json
@@ -56,8 +47,6 @@ def _blocked(*args, **kwargs):
 
 
 class CresumeTestCase(unittest.TestCase):
-    """Patches every store path, the environment, and process control."""
-
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -97,7 +86,6 @@ class CresumeTestCase(unittest.TestCase):
         for key in SESSION_ENV:
             os.environ.pop(key, None)
 
-        # A main() call without --print must fail here, never launch a CLI.
         for name in ("execvp", "chdir"):
             p = mock.patch.object(cresume.os, name, side_effect=_blocked)
             p.start()
@@ -107,8 +95,6 @@ class CresumeTestCase(unittest.TestCase):
         redirect = contextlib.redirect_stderr(self.stderr)
         redirect.__enter__()
         self.addCleanup(redirect.__exit__, None, None, None)
-
-    # --- fixture helpers ---
 
     def mkdir(self, name: str) -> str:
         d = self.root / "work" / name
@@ -200,8 +186,6 @@ class CresumeTestCase(unittest.TestCase):
         return self.stderr.getvalue()
 
 
-# --- 1. parse_args ---
-
 class ParseArgsTest(CresumeTestCase):
     def test_print_anywhere(self):
         self.assertEqual(cresume.parse_args(["--print", "Title"]), ("auto", True, ["Title"]))
@@ -233,12 +217,9 @@ class ParseArgsTest(CresumeTestCase):
         self.assertEqual(rest, ["Title", "--fork-session", "-c", 'service_tier="fast"'])
 
     def test_agent_without_value_exits(self):
-        # F7
         err = self.assert_exits(cresume.parse_args, ["Title", "--agent"])
         self.assertIn("--agent needs a value", err)
 
-
-# --- 2. detect_current ---
 
 class DetectCurrentTest(CresumeTestCase):
     def test_none_set(self):
@@ -267,7 +248,6 @@ class DetectCurrentTest(CresumeTestCase):
         self.assertEqual(cresume.detect_current(), ("codex", "s"))
 
     def test_requested_agent_reads_only_its_variables(self):
-        # F3
         os.environ.update({"CLAUDE_CODE_SESSION_ID": "c", "CODEX_SESSION_ID": "s",
                            "ANTIGRAVITY_CONVERSATION_ID": "a"})
         self.assertEqual(cresume.detect_current("codex"), ("codex", "s"))
@@ -276,8 +256,6 @@ class DetectCurrentTest(CresumeTestCase):
         os.environ.pop("CLAUDE_CODE_SESSION_ID")
         self.assertEqual(cresume.detect_current("claude"), (None, None))
 
-
-# --- 3. Claude ---
 
 class ClaudeTest(CresumeTestCase):
     def test_title_substring_case_insensitive(self):
@@ -355,7 +333,6 @@ class ClaudeTest(CresumeTestCase):
         self.assertIn("does not exist any more", err)
 
     def test_uppercase_uuid_finds_lowercase_transcript(self):
-        # F2
         cwd = self.mkdir("proj")
         self.add_claude_transcript(HEX_ID, cwd, [cwd])
         (s,) = cresume.find_claude(HEX_ID.upper())
@@ -367,14 +344,12 @@ class ClaudeTest(CresumeTestCase):
         return str(self.claude_registry / name)
 
     def test_status_matches_session_id_case_insensitively(self):
-        # F2
         path = self.write_registry("a.json", HEX_ID, "busy")
         with mock.patch.object(cresume.os, "kill"), \
                 mock.patch.object(cresume.glob, "glob", return_value=[path]):
             self.assertEqual(cresume.claude_status(HEX_ID.upper()), "busy")
 
     def test_status_prefers_busy_entry_over_idle(self):
-        # F4
         idle = self.write_registry("idle.json", CLAUDE_ID, "idle")
         busy = self.write_registry("busy.json", CLAUDE_ID, "busy")
         other = self.write_registry("other.json", CLAUDE_ID_2, "busy")
@@ -387,7 +362,6 @@ class ClaudeTest(CresumeTestCase):
                     self.assertEqual(cresume.claude_status(CLAUDE_ID), want)
 
     def test_resolve_uses_newest_transcript(self):
-        # F5
         a, b = self.mkdir("a"), self.mkdir("b")
         self.add_claude_transcript(CLAUDE_ID, a, [a])
         self.add_claude_transcript(CLAUDE_ID, b, [b])
@@ -403,7 +377,6 @@ class ClaudeTest(CresumeTestCase):
                 self.assertEqual(cwd, want)
 
     def test_resolve_skips_dangling_transcript_link(self):
-        # F5: a broken link with the session ID must not stop the sort.
         work = self.mkdir("work")
         self.add_claude_app(CLAUDE_ID, "Demo", cwd=work)
         self.add_claude_transcript(CLAUDE_ID, work, [work])
@@ -414,8 +387,6 @@ class ClaudeTest(CresumeTestCase):
         _, cwd, _ = cresume.resolve_claude(s, [])
         self.assertEqual(cwd, work)
 
-
-# --- 4. Codex ---
 
 class CodexTest(CresumeTestCase):
     def test_lookup_by_thread_name_in_index(self):
@@ -434,7 +405,6 @@ class CodexTest(CresumeTestCase):
     def test_lookup_by_first_line_of_title(self):
         self.codex_db([{"id": CODEX_ID, "title": "Fix the parser\nwith more detail below"},
                        {"id": CODEX_ID_2, "title": "Fix the parser tests"}])
-        # The index name differs, so only alt_title (first line of title) can match.
         self.codex_index_lines([{"id": CODEX_ID, "thread_name": "Unrelated name"}])
         found = cresume.find_codex("fix the parser")
         self.assertEqual([s["id"] for s in found], [CODEX_ID])
@@ -471,7 +441,6 @@ class CodexTest(CresumeTestCase):
                 self.assertEqual(cmd, ["codex", "resume", CODEX_ID, *rest])
 
     def test_resolve_puts_prompt_after_session_id(self):
-        # F6
         cwd = self.mkdir("codex")
         self.codex_db([{"id": CODEX_ID, "name": "Tier", "cwd": cwd}])
         (s,) = cresume.find_codex("tier")
@@ -490,7 +459,6 @@ class CodexTest(CresumeTestCase):
         old = self.codex_db([{"id": CODEX_ID, "name": "Old db thread"},
                              {"id": CODEX_ID_2, "name": "Stale name"}], name="state_4.sqlite")
         new = self.codex_db([{"id": CODEX_ID_2, "name": "Fresh name"}], name="state_5.sqlite")
-        # Set mtimes explicitly so the order does not depend on creation order.
         os.utime(old, (1_700_000_000, 1_700_000_000))
         os.utime(new, (1_800_000_000, 1_800_000_000))
         self.assertEqual(cresume.find_codex("old db thread"), [])
@@ -504,8 +472,6 @@ class CodexTest(CresumeTestCase):
         err = self.assert_exits(cresume.resolve_codex, s, [])
         self.assertIn("does not exist any more", err)
 
-
-# --- 5. Antigravity ---
 
 class AgyTest(CresumeTestCase):
     def test_cli_session_resolves_to_agy_resume(self):
@@ -529,7 +495,6 @@ class AgyTest(CresumeTestCase):
         self.assertEqual(got_cwd, str(self.home))
 
     def test_resolve_missing_folder_exits(self):
-        # F9
         gone = str(self.root / "missing")
         self.agy_db(self.agy_cli_db, [{"id": AGY_ID, "title": "T", "cwds": [gone]}])
         (s,) = cresume.find_agy(AGY_ID)
@@ -538,7 +503,6 @@ class AgyTest(CresumeTestCase):
         self.assertIn(gone, err)
 
     def test_workspace_file_falls_back_to_home(self):
-        # F9: a workspace URI that names an existing file is not a missing folder.
         ws = self.root / "proj.code-workspace"
         ws.write_text("{}", encoding="utf-8")
         self.agy_db(self.agy_cli_db, [{"id": AGY_ID, "title": "T", "cwds": [str(ws)]}])
@@ -547,7 +511,6 @@ class AgyTest(CresumeTestCase):
         self.assertEqual(got_cwd, str(self.home))
 
     def test_workspace_uris_bad_values(self):
-        # F1
         for raw in ("null", "5", '"file:///x"', '{"a": 1}', '["file://[bad"]'):
             with self.subTest(raw=raw):
                 self.assertEqual(cresume.parse_workspace_uris(raw), [])
@@ -555,7 +518,6 @@ class AgyTest(CresumeTestCase):
             cresume.parse_workspace_uris('[5, null, "file://[bad", "file:///ok%20dir"]'), ["/ok dir"])
 
     def test_env_app_data_dir_symlink_to_cli_store_is_skipped(self):
-        # F8
         self.agy_db(self.agy_cli_db, [{"id": AGY_ID, "title": "Cli store"}])
         link = self.root / "link-to-cli"
         os.symlink(self.agy_cli_db.parent, link)
@@ -564,7 +526,6 @@ class AgyTest(CresumeTestCase):
         self.assertNotIn(str(link / "conversation_summaries.db"), dbs)
 
     def test_duplicate_id_keeps_resumable_row(self):
-        # F8
         self.agy_db(self.agy_cli_db, [{"id": AGY_ID, "title": "Dup"}])
         self.agy_db(self.agy_app_db, [{"id": AGY_ID, "title": "Dup", "app_data_dir": "antigravity"}])
         for query in ("dup", AGY_ID):
@@ -610,8 +571,6 @@ class AgyTest(CresumeTestCase):
                                       {"id": AGY_ID_2, "title": "Plan the trip"}])
         self.assertEqual([s["id"] for s in cresume.find_agy("plan")], [AGY_ID])
 
-
-# --- 6. main ---
 
 class MainTest(CresumeTestCase):
     def test_print_claude(self):
@@ -683,7 +642,6 @@ class MainTest(CresumeTestCase):
         self.assertIn("give a session title or ID", err)
 
     def test_agent_picks_its_own_env_variable(self):
-        # F3
         cwd = self.mkdir("codex")
         self.codex_db([{"id": CODEX_ID, "name": "Current", "cwd": cwd}])
         os.environ.update({"CLAUDE_CODE_SESSION_ID": CLAUDE_ID, "CODEX_THREAD_ID": CODEX_ID})
@@ -692,7 +650,6 @@ class MainTest(CresumeTestCase):
             out, f"cd {shlex.quote(cwd)} && codex resume -c 'service_tier=\"default\"' {CODEX_ID}")
 
     def test_launch_failure_exits_with_message(self):
-        # F10
         cwd = self.mkdir("codex")
         self.codex_db([{"id": CODEX_ID, "name": "Launch", "cwd": cwd}])
         cases: tuple[tuple[dict[str, Any], dict[str, Any]], ...] = (
