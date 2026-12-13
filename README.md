@@ -21,6 +21,7 @@ Small tools and working rules for running AI coding agents, mainly Claude Code, 
 | [technical-writing](claude-code/skills/technical-writing/README.md) | Claude Code skill | Layered standard (Diataxis, Google developer style, STE, Global English) for English developer docs, PRs, commits, and comments. |
 | [ui-ux](claude-code/skills/ui-ux/README.md) | Claude Code skill | Sets seven design principles (self-explanatory copy and UI, signifiers, recognition, system status, minimalism, progressive disclosure) for user interfaces. |
 | [video-project](claude-code/skills/video-project/README.md) | Claude Code skill | Manages end-to-end video editing projects with `v2`, Tella, FFmpeg, and HyperFrames, pushing private builds to `v2.video`. |
+| [claude theme](t3-code/themes/claude/README.md) | T3 Code theme | Restyles T3 Code in the look of Claude Desktop, light and dark, with a compact composer that keeps IME candidates clear of the text. |
 | [agent-config-lint](scripts/agent-config-lint/README.md) | Script | Validates global `AGENTS.md` budgets, skill and project rule symlinks, hook registration, and config alignment. |
 
 ## Layout
@@ -32,6 +33,7 @@ claude-code/          tools for Claude Code
   agents/             subagent definitions (~/.claude/agents/<name>.md)
   rules/              working rules to paste into CLAUDE.md or memory
 codex/                tools for the Codex CLI (AGENTS.md rules, config snippets)
+t3-code/              tools for T3 Code (themes)
 scripts/              standalone command-line utilities, and this repository's own scripts
 docs/                 conventions for this repository
 ```
