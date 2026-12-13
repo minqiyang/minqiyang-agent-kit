@@ -6,6 +6,7 @@ import dataclasses
 import json
 import os
 import re
+import sqlite3
 import sys
 import tomllib
 from pathlib import Path
@@ -794,6 +795,68 @@ def check_scheduled_tasks(cfg: dict[str, Any]) -> list[Finding]:
     return findings
 
 
+def check_t3_scheduled_tasks(cfg: dict[str, Any]) -> list[Finding]:
+    db = expand(cfg["db"])
+    if not db.is_file():
+        return [
+            Finding(
+                check="t3_scheduled_tasks",
+                status="FAIL",
+                path=str(db),
+                message=f"T3 state database not found: {db}",
+            )
+        ]
+
+    banned = [str(b).lower() for b in cfg.get("banned_models", ["fable"])]
+    try:
+        con = sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True)
+        try:
+            rows = con.execute(
+                "SELECT s.title, s.enabled, COALESCE(json_extract(t.payload_json, '$.modelSelection'), "
+                "s.model_selection_json) FROM scheduled_tasks s "
+                "LEFT JOIN orchestration_v2_projection_threads t ON t.thread_id = s.thread_id"
+            ).fetchall()
+        finally:
+            con.close()
+    except sqlite3.Error as exc:
+        return [
+            Finding(
+                check="t3_scheduled_tasks",
+                status="FAIL",
+                path=str(db),
+                message=f"Cannot read T3 scheduled tasks: {exc}",
+            )
+        ]
+
+    findings: list[Finding] = []
+    for title, enabled, selection_json in rows:
+        try:
+            model = str(json.loads(selection_json).get("model", ""))
+        except (ValueError, AttributeError):
+            model = ""
+        hit = next((b for b in banned if b in model.lower()), None)
+        if hit and enabled:
+            findings.append(
+                Finding(
+                    check="t3_scheduled_tasks",
+                    status="FAIL",
+                    path=str(db),
+                    message=f"T3 scheduled task '{title}' uses disallowed model '{model}' (matches '{hit}').",
+                    fix="In T3 Code Settings > Scheduled tasks, edit the task and pick the latest Haiku or Opus.",
+                )
+            )
+    if not findings:
+        findings.append(
+            Finding(
+                check="t3_scheduled_tasks",
+                status="PASS",
+                path=str(db),
+                message=f"No enabled T3 scheduled task uses a disallowed model ({len(rows)} tasks).",
+            )
+        )
+    return findings
+
+
 def check_rule_enforcer_table(cfg: dict[str, Any]) -> list[Finding]:
     path = expand(cfg["path"])
     if not path.is_file():
@@ -880,6 +943,8 @@ def run_all_checks(
         findings.extend(check_retired_tools(policy["retired_tool_checks"], project_dirs, global_rules))
     if "scheduled_tasks" in policy:
         findings.extend(check_scheduled_tasks(policy["scheduled_tasks"]))
+    if "t3_scheduled_tasks" in policy:
+        findings.extend(check_t3_scheduled_tasks(policy["t3_scheduled_tasks"]))
     if "rule_enforcer_table" in policy:
         findings.extend(check_rule_enforcer_table(policy["rule_enforcer_table"]))
     return findings
