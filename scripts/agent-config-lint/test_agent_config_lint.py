@@ -1,5 +1,6 @@
 import json
 import os
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -271,6 +272,41 @@ class AgentConfigLintTests(unittest.TestCase):
             findings = lint.run_all_checks(policy)
             sched_fails = [f for f in findings if f.check == "scheduled_tasks" and f.status == "FAIL"]
             self.assertEqual(len(sched_fails), 3, f"Expected 3 scheduled_tasks failures, got {sched_fails}")
+
+    def test_catches_enabled_t3_scheduled_task_on_banned_model(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "statev2.sqlite"
+            con = sqlite3.connect(db)
+            con.execute(
+                "CREATE TABLE scheduled_tasks (title TEXT, enabled INTEGER, model_selection_json TEXT, thread_id TEXT)"
+            )
+            con.execute("CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT, payload_json TEXT)")
+            con.executemany(
+                "INSERT INTO scheduled_tasks VALUES (?, ?, ?, ?)",
+                [
+                    ("on-fable", 1, '{"model":"claude-fable-5-2"}', None),
+                    ("paused-fable", 0, '{"model":"claude-fable-5-2"}', None),
+                    ("on-haiku", 1, '{"model":"claude-haiku-5-5"}', None),
+                    ("on-sonnet", 1, '{"model":"claude-sonnet-5-5"}', None),
+                    ("bound-thread-opus", 1, '{"model":"claude-fable-5-2"}', "t1"),
+                    ("bound-thread-fable", 1, '{"model":"claude-haiku-5-5"}', "t2"),
+                ],
+            )
+            con.executemany(
+                "INSERT INTO orchestration_v2_projection_threads VALUES (?, ?)",
+                [
+                    ("t1", '{"modelSelection":{"model":"claude-opus-5-5"}}'),
+                    ("t2", '{"modelSelection":{"model":"claude-fable-5-2"}}'),
+                ],
+            )
+            con.commit()
+            con.close()
+
+            findings = lint.check_t3_scheduled_tasks({"db": str(db), "banned_models": ["fable"]})
+            fails = [f.message for f in findings if f.status == "FAIL"]
+            self.assertEqual(len(fails), 2, fails)
+            self.assertIn("'on-fable'", fails[0])
+            self.assertIn("'bound-thread-fable'", fails[1])
 
     def test_word_limit_is_optional(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
