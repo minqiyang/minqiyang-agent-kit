@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -146,11 +147,54 @@ class AgentGuardTests(unittest.TestCase):
         for cmd in gated:
             reason = self._eval("Bash", {"command": cmd})
             self.assertIsNotNone(reason, cmd)
-            self.assertIn("Gemini 4 Hydrogen High", reason)
+            self.assertIn("humanize skill", reason)
         for cmd in gated:
             self.assertIsNone(self._eval("Bash", {"command": "AGENT_GUARD_PUBLIC_TEXT_OK=1 " + cmd.split("&& ")[-1]}), cmd)
         with mock.patch.dict(os.environ, {"AGENT_GUARD_PUBLIC_TEXT_OK": "1"}):
             self.assertIsNone(self._eval("Bash", {"command": gated[0]}))
+
+    def test_own_repo_pull_requests_need_no_approval(self) -> None:
+        self.cfg["own_github_owners"] = ["Me"]
+        for cmd in (
+            'gh pr create --repo me/tools --title "Fix x" --body-file body.md',
+            'gh pr edit 5 --repo=github.com/me/tools --title "New title"',
+            'gh pr edit https://github.com/me/tools/pull/5 --body "Updated"',
+            "gh api -X PATCH repos/me/tools/pulls/5 -f title=x",
+            "gh api repos/me/tools/pulls -f title=x -f head=b -f base=main",
+        ):
+            self.assertIsNone(self._eval("Bash", {"command": cmd}), cmd)
+        for cmd in (
+            "gh issue comment 12 -R me/tools --body 'Thanks!'",
+            "gh pr comment https://github.com/me/tools/pull/5 --body hi",
+            'gh pr review 5 --repo me/tools --comment -b "Looks good"',
+            "gh issue create --repo me/tools --title t --body b",
+            "gh api repos/me/tools/issues/5/comments -f body=hi",
+            "gh api repos/me/tools/pulls/5/comments -f body=hi",
+            'gh pr create --repo other/tools --title "Fix x" --body b',
+            "gh api -X PATCH repos/other/tools/pulls/5 -f title=x",
+            "gh pr edit 7 --body https://github.com/me/tools/pull/5",
+            'gh pr create --title t --body "see https://github.com/me/tools"',
+        ):
+            self.assertIsNotNone(self._eval("Bash", {"command": cmd}), cmd)
+        self.assertIsNone(self._eval("mcp__github__create_pull_request", {"owner": "me", "repo": "tools", "title": "t", "body": "b"}))
+        self.assertIsNotNone(self._eval("mcp__github__add_issue_comment", {"owner": "me", "repo": "tools", "issue_number": 1, "body": "hi"}))
+        self.assertIsNotNone(self._eval("mcp__t3-code__comment_on_issue", {"repository": "me/tools", "body": "hi"}))
+        self.assertIsNotNone(self._eval("mcp__github__create_pull_request", {"owner": "other", "repo": "tools", "title": "t", "body": "b"}))
+
+    def test_public_text_owner_from_working_directory(self) -> None:
+        self.cfg["own_github_owners"] = ["me"]
+        with tempfile.TemporaryDirectory() as own, tempfile.TemporaryDirectory() as other:
+            for path, url in ((own, "git@github.com:me/tools.git"), (other, "https://github.com/other/tools.git")):
+                subprocess.run(["git", "init", "-q", path], check=True)
+                subprocess.run(["git", "-C", path, "remote", "add", "origin", url], check=True)
+            cmd = "gh pr create --title t --body b"
+            self.assertIsNone(agent_guard.evaluate({"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": own}, cfg=self.cfg))
+            self.assertIsNotNone(agent_guard.evaluate({"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": other}, cfg=self.cfg))
+            moved = f"cd {other} && {cmd}"
+            self.assertIsNotNone(agent_guard.evaluate({"tool_name": "Bash", "tool_input": {"command": moved}, "cwd": own}, cfg=self.cfg))
+            back = f"cd {own} && {cmd}"
+            self.assertIsNone(agent_guard.evaluate({"tool_name": "Bash", "tool_input": {"command": back}, "cwd": other}, cfg=self.cfg))
+            self.assertIsNotNone(agent_guard.evaluate({"tool_name": "Bash", "tool_input": {"command": f"cd $X && {cmd}"}, "cwd": own}, cfg=self.cfg))
 
     def test_public_text_gate_leaves_reads_and_label_edits_alone(self) -> None:
         for cmd in (

@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shlex
+import subprocess
 import sys
 from typing import Any
 
@@ -17,6 +18,7 @@ DEFAULT_GUARD_CONFIG: dict[str, Any] = {
     "block_publish": True,
     "block_direct_browser": True,
     "gate_public_text": True,
+    "own_github_owners": [],
     "banned_models": ["sonnet"],
     "banned_efforts": ["low", "max"],
     "codex_required_service_tier": "default",
@@ -106,8 +108,8 @@ PUBLIC_TEXT_OK_VAR = "AGENT_GUARD_PUBLIC_TEXT_OK"
 PUBLIC_TEXT_REASON = (
     "agent-guard: public GitHub text (issue, PR, comment, review, discussion) needs the user's "
     "approval of the exact text before it is posted. A long post (a new issue, a PR description, "
-    "a discussion post) is also drafted by Gemini 4 Hydrogen High (T3 delegate_task: antigravity, "
-    "gemini-4-hydrogen, thought_level high) unless a project rule names another writer; a short "
+    "a discussion post) is also run through the humanize skill (the local Cadence model) and "
+    "checked against the draft, unless a project rule names another writer; a short "
     "reply needs only the approval. When that holds, or the text is a verbatim command the user "
     "gave (a CLA phrase, `/take`), rerun the gh command prefixed with "
     f"{PUBLIC_TEXT_OK_VAR}=1."
@@ -360,6 +362,121 @@ def public_text_approved(raw_tokens: list[str]) -> bool:
     return f"{PUBLIC_TEXT_OK_VAR}=1" in raw_tokens
 
 
+GITHUB_OWNER_RE = re.compile(r"github\.com[:/]([A-Za-z0-9-]+)/[A-Za-z0-9._-]+", re.IGNORECASE)
+GH_API_OWNER_RE = re.compile(r"(?:^|/)repos/([A-Za-z0-9-]+)/[A-Za-z0-9._-]+")
+
+
+def repo_flag_owner(value: str) -> str | None:
+    match = GITHUB_OWNER_RE.search(value)
+    if match:
+        return match.group(1)
+    parts = value.strip("/").split("/")
+    if len(parts) == 2 and all(parts):
+        return parts[0]
+    if len(parts) == 3 and all(parts) and "." in parts[0]:
+        return parts[1]
+    return None
+
+
+def git_origin_owner(cwd: str | None) -> str | None:
+    if not cwd:
+        return None
+    try:
+        url = subprocess.run(
+            ["git", "-C", cwd, "remote", "get-url", "origin"],
+            capture_output=True, text=True, timeout=2, check=False,
+        ).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    match = GITHUB_OWNER_RE.search(url)
+    return match.group(1) if match else None
+
+
+def gh_target_owner(tokens: list[str], cwd: str | None) -> str | None:
+    args = tokens[1:]
+    if args and args[0] == "api":
+        match = GH_API_OWNER_RE.search(gh_api_endpoint(args[1:]))
+        return match.group(1) if match else None
+    positional: list[str] = []
+    skip = False
+    for i, arg in enumerate(args):
+        if skip:
+            skip = False
+            continue
+        if arg in ("-R", "--repo"):
+            return repo_flag_owner(args[i + 1]) if i + 1 < len(args) else None
+        if arg.startswith("--repo="):
+            return repo_flag_owner(arg.split("=", 1)[1])
+        if arg.startswith("-"):
+            skip = "=" not in arg
+            continue
+        positional.append(arg)
+    for arg in positional:
+        match = GITHUB_OWNER_RE.match(arg.removeprefix("https://").removeprefix("http://"))
+        if match:
+            return match.group(1)
+    return git_origin_owner(cwd)
+
+
+GH_API_PR_PATH_RE = re.compile(r"(?:^|/)repos/[^/\s]+/[^/\s]+/pulls(?:/\d+)?$")
+MCP_OWN_PR_TOOL_TOKENS = ("create_pull_request", "update_pull_request", "pull_request_create", "pull_request_edit")
+
+
+def gh_api_endpoint(args: list[str]) -> str:
+    skip = False
+    for arg in args:
+        if skip:
+            skip = False
+        elif arg.startswith("-"):
+            skip = "=" not in arg and arg not in ("--paginate", "--slurp", "--silent", "--verbose", "-i", "--include")
+        else:
+            return arg
+    return ""
+
+
+def own_pr_text_command(tokens: list[str]) -> bool:
+    if len(tokens) < 3:
+        return False
+    if tokens[1] == "api":
+        endpoint = gh_api_endpoint(tokens[2:])
+        return "graphql" not in tokens[2:] and bool(GH_API_PR_PATH_RE.search(endpoint))
+    return (tokens[1], tokens[2]) in (("pr", "create"), ("pr", "edit"))
+
+
+def is_own_owner(owner: str | None, cfg: dict[str, Any]) -> bool:
+    if not owner:
+        return False
+    own = cfg.get("own_github_owners") or []
+    return owner.lower() in {str(o).lower() for o in own}
+
+
+def mcp_target_owner(tool_input: dict[str, Any]) -> str | None:
+    owner = tool_input.get("owner")
+    if isinstance(owner, str) and owner.strip():
+        return owner.strip()
+    for key in ("repository", "repo", "url"):
+        value = tool_input.get(key)
+        if isinstance(value, str) and "/" in value:
+            found = repo_flag_owner(value)
+            if found:
+                return found
+    return None
+
+
+def segment_cwd(full_command: str, segment: str, cwd: str | None) -> str | None:
+    current = cwd
+    for seg in split_shell_segments(full_command):
+        if seg == segment:
+            return current
+        tokens = strip_command_wrappers(tokenize_segment(seg))
+        if tokens and tokens[0] in ("cd", "pushd"):
+            target = tokens[1] if len(tokens) > 1 else "~"
+            if "$" in target or target == "-" or current is None and not os.path.isabs(os.path.expanduser(target)):
+                return None
+            current = os.path.normpath(os.path.join(current or "/", os.path.expanduser(target)))
+    return current
+
+
 def check_shell_segment(
     segment: str,
     full_command: str,
@@ -422,7 +539,11 @@ def check_shell_segment(
 
     if cfg.get("gate_public_text") and public_text_command(tokens):
         if not public_text_approved(raw_tokens):
-            return PUBLIC_TEXT_REASON
+            own = own_pr_text_command(tokens) and is_own_owner(
+                gh_target_owner(tokens, segment_cwd(full_command, segment, cwd)), cfg
+            )
+            if not own:
+                return PUBLIC_TEXT_REASON
 
     if cfg.get("block_publish") and len(tokens) >= 2:
         if os.environ.get("AGENT_GUARD_ALLOW_PUBLISH") != "1":
@@ -678,7 +799,9 @@ def evaluate(payload: dict[str, Any], cfg: dict[str, Any] | None = None) -> str 
     if cfg.get("gate_public_text") and os.environ.get(PUBLIC_TEXT_OK_VAR) != "1":
         if any(tok in low_tool for tok in MCP_PUBLIC_TEXT_TOOL_TOKENS):
             if any(isinstance(tool_input.get(k), str) and tool_input.get(k).strip() for k in MCP_PUBLIC_TEXT_KEYS):
-                return PUBLIC_TEXT_REASON + " MCP tools cannot carry that prefix: post with the gh CLI instead."
+                own_pr = any(tok in low_tool for tok in MCP_OWN_PR_TOOL_TOKENS)
+                if not (own_pr and is_own_owner(mcp_target_owner(tool_input), cfg)):
+                    return PUBLIC_TEXT_REASON + " MCP tools cannot carry that prefix: post with the gh CLI instead."
 
     if low_tool in ("agent", "task", "spawn_agent", "invoke_subagent") or any(
         tok in low_tool for tok in ("delegate_task", "swarm")
