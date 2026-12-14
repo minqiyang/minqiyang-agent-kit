@@ -2,10 +2,14 @@
 
 ## What it does
 
-`claude.json` is a T3 Code theme in the look of Claude Desktop. It is not an official Anthropic theme.
+`claude.json` is a T3 Code theme in the look of Claude Duet and Claude Desktop. It is not an official Anthropic theme.
 
-- The light variant has a warm paper canvas (`#f9f7f4`) with near-white cards for user messages, the composer, and
-  the selected sidebar row. Buttons, switches, and focus rings use Claude blue (`#257de0`).
+- The light variant follows Claude Duet: a white canvas (`#ffffff`), a light gray sidebar (`#fafafa`), and neutral
+  gray text and borders. The selected sidebar row is flat gray with a short dark bar at its left edge. Buttons,
+  switches, and focus rings use Claude blue (`#257de0`).
+- In the light variant, the user message bubble takes its color from the model that the thread uses: peach (`#f6d0bd`)
+  for Claude, light blue (`#e0ebf9`) for Gemini, light green (`#d9f4e4`) for GPT, and gray (`#f3f3f3`) for any other
+  model.
 - The dark variant uses a near-black canvas (`#191919`) with a lighter blue (`#519ced`).
 - Primary text in the sidebar, settings, chat, and composer is at full strength instead of faded, closer to Claude
   Desktop.
@@ -32,6 +36,9 @@ field holds the custom styles. Run `t3 theme set` again after a change.
 - T3 Code themes apply to the web and desktop apps only. Mobile does not use them.
 - The `css` field uses T3 Code's `data-*` selectors. A T3 Code release that renames them can break part of the layout;
   the colors keep working.
+- The bubble color follows the model that is selected in the composer. The theme reads the model name from the label
+  of the model picker button. All user bubbles in a thread share one color, and they change together when you select
+  another model. A T3 Code release that changes the label turns every bubble gray.
 - Custom themes do not show the Nightly artwork in the sidebar header. Only T3 Code's built-in themes do.
 - The `css` field also styles note cards from a separate side-agent tool (links ending in `#t3-heads-up`). Without
   that tool those rules match nothing.

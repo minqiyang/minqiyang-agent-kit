@@ -10,4 +10,4 @@ Conventions for a tool in this folder:
 
 | Tool | Purpose |
 |---|---|
-| [claude theme](themes/claude/README.md) | A light and dark T3 Code theme in the look of Claude Desktop, with a compact, IME-safe composer. |
+| [claude theme](themes/claude/README.md) | A light and dark T3 Code theme in the look of Claude Duet and Claude Desktop, with a compact, IME-safe composer. |
