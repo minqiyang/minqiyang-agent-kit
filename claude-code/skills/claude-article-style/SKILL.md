@@ -1,6 +1,6 @@
 ---
 name: claude-article-style
-description: "Apply Anthropic and Claude's official editorial article aesthetic to HTML reports, essays, static sites, MyST/Quarto themes, dashboards, and long-form web pages. Use whenever the user asks for 'Claude article' style, 'Anthropic article/editorial' layout, warm humanist editorial typography, or Claude-inspired reading pages (in English or Chinese). Covers visual tokens, typography scales, line rhythm, spacing, layout geometry, figures, tables, dark mode, print styles, and verified open-source font substitutes for Anthropic Serif, Anthropic Sans, and Anthropic Mono. Does not govern English prose rules (use report-writing or technical-writing for copy)."
+description: "Apply Anthropic and Claude's official editorial article aesthetic to HTML reports, essays, static sites, MyST/Quarto themes, dashboards, and long-form web pages. Use whenever the user asks for 'Claude article' style, 'Anthropic article/editorial' layout, warm humanist editorial typography, or Claude-inspired reading pages (in English or Chinese). Covers visual tokens, typography scales, line rhythm, spacing, layout geometry, figures, tables, dark mode, print styles, and verified open-source font substitutes for Anthropic Serif, Anthropic Sans, and Anthropic Mono. Does not govern English prose rules (use findings-writing or developer-writing for copy)."
 ---
 
 # Claude article style

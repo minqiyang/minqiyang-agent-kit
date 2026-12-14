@@ -1,9 +1,9 @@
 ---
-name: technical-writing
+name: developer-writing
 description: "Use when you write or review English developer text: READMEs, RFCs, design notes, docs that explain how to install, use, or change code, PR descriptions, commit messages, or code comments, in any language of the request. Layered standard: Diataxis structure, Google developer style sentences, STE instruction rules, and Global English syntax. Not for reports, analyses, or summaries of findings in any format (for example report.html), and not for chat replies, essays, or homework prose."
 ---
 
-# Technical writing
+# Developer writing
 
 This skill is for developer text only. Do not apply it to report text, also when the report text sits in the same file as a code comment.
 

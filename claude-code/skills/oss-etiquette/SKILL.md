@@ -1,6 +1,6 @@
 ---
 name: oss-etiquette
-description: "Use whenever writing or revising public text for an open-source or shared repository: GitHub issues, issue comments, PR descriptions, PR review replies, discussions, or follow-ups on closed issues, in English or Chinese. Keeps the tone polite, warm, collaborative, and natural like a real human contributor instead of a blunt bot or status log. Pairs with a technical-writing skill, if one is installed, for factual clarity while owning greeting, framing, politeness, and human voice."
+description: "Use whenever writing or revising public text for an open-source or shared repository: GitHub issues, issue comments, PR descriptions, PR review replies, discussions, or follow-ups on closed issues, in English or Chinese. Keeps the tone polite, warm, collaborative, and natural like a real human contributor instead of a blunt bot or status log. Pairs with a developer-writing skill, if one is installed, for factual clarity while owning greeting, framing, politeness, and human voice."
 ---
 
 # Open-source etiquette and human tone
@@ -13,7 +13,7 @@ Write public repository messages the way a considerate, grounded human contribut
 - **Frame observations with humility.** Maintainers often have context you do not. Prefer "I think this might still be happening...", "It looks like...", or "From reading `foo.rs`, it seems..." over blunt declarations like "This is still broken:" or "Wrong behavior:".
 - **Warm, never sycophantic.** Avoid both extremes: cold robotic terseness and over-the-top AI flattery ("Amazing project! Thank you so much for your incredible work!"). Short, sincere courtesy ("Thanks!", "Happy to tweak this if you prefer another direction.") reads genuinely human.
 - **Stay concrete and concise.** Politeness adds a light human touch at the edges; it does not pad the technical body with filler. Keep repro steps, counts, versions, and links crisp and verified.
-- **Pair with a technical-writing skill.** If one is installed (for example `technical-writing`), use it for clear technical explanations, repro steps, and verification sections. Let this skill govern greeting, conversational framing, scope explanations, and interpersonal replies so brevity never reads as curt.
+- **Pair with a developer-writing skill.** If one is installed (for example `developer-writing`), use it for clear technical explanations, repro steps, and verification sections. Let this skill govern greeting, conversational framing, scope explanations, and interpersonal replies so brevity never reads as curt.
 
 ## Tone by scenario
 
