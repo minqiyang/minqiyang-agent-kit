@@ -13,6 +13,9 @@
 - The dark variant uses a near-black canvas (`#191919`) with a lighter blue (`#519ced`).
 - Primary text in the sidebar, settings, chat, and composer is at full strength instead of faded, closer to Claude
   Desktop.
+- The composer card has 14px corners, as in Claude Duet, and the prompt has a 24px line height. In the light variant,
+  the card also follows Claude Duet: one 1px ring of 12% black, a soft shadow that darkens while the composer has
+  focus, and a black 28px send button with 8px corners.
 - The composer is compact, as in Claude Code: one row with the attach button at the left and the model picker and send
   buttons at the right. A longer prompt moves the buttons to a row under the text. The layout does not change when you
   type the first letter, so an IME candidate window (for example Squirrel) does not cover the text.
