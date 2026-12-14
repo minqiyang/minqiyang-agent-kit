@@ -1,4 +1,4 @@
-# Report writing
+# Findings writing
 
 A Claude Code skill with rules for English reports, analyses, and summaries of findings that are saved as files.
 That includes a `report.html` and the headings, chart labels, and tooltips that a script writes into it.
@@ -17,12 +17,12 @@ The skill ends with a before and after example.
 ## Install
 
 ```bash
-ln -s "$PWD/claude-code/skills/report-writing" ~/.claude/skills/report-writing
+ln -s "$PWD/claude-code/skills/findings-writing" ~/.claude/skills/findings-writing
 ```
 
 ## Limits
 
 - It covers report prose only. It does not cover chat replies or developer text such as READMEs, commit messages,
   and code comments.
-- It sends developer text to [technical-writing](../technical-writing/README.md).
+- It sends developer text to [developer-writing](../developer-writing/README.md).
 - It does not check facts. It requires only that a rewrite keep each number, rule, and scope unchanged.

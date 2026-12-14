@@ -29,5 +29,5 @@ ln -s "$PWD/claude-code/skills/claude-article-style" ~/.claude/skills/claude-art
   them, pages use the open-source substitutes.
 - `tokens.css` loads the substitutes from `fonts.googleapis.com`, so a page that uses it makes a network request.
   For an offline page, SKILL.md describes how to embed subset open-source `.woff2` files.
-- It does not cover prose. Use a writing skill, such as [report-writing](../report-writing/README.md), for the
+- It does not cover prose. Use a writing skill, such as [findings-writing](../findings-writing/README.md), for the
   text.

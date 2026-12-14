@@ -1,8 +1,8 @@
-# Technical writing
+# Developer writing
 
 A Claude Code skill for writing and reviewing English developer documentation: READMEs, RFCs, design notes, installation guides, pull request descriptions, commit messages, and code comments.
 
-Adapted from `pstack` in [cursor/plugins](https://github.com/cursor/plugins/tree/190d28736eff128ec94f502a22c7fe0c4b56cd37/harness/pstack/claude-code/skills/technical-writing) (MIT, see [LICENSE](LICENSE) and [UPSTREAM](UPSTREAM)).
+Adapted from the `technical-writing` skill of `pstack` in [cursor/plugins](https://github.com/cursor/plugins/tree/190d28736eff128ec94f502a22c7fe0c4b56cd37/harness/pstack/claude-code/skills/technical-writing) (MIT, see [LICENSE](LICENSE) and [UPSTREAM](UPSTREAM)).
 
 ## What it does
 
@@ -18,10 +18,10 @@ It also pairs with [oss-etiquette](../oss-etiquette/README.md) for public pull r
 ## Install
 
 ```bash
-ln -s "$PWD/claude-code/skills/technical-writing" ~/.claude/skills/technical-writing
+ln -s "$PWD/claude-code/skills/developer-writing" ~/.claude/skills/developer-writing
 ```
 
 ## Limits
 
-- It covers developer text only. For English reports, analyses, and summaries of findings, use [report-writing](../report-writing/README.md).
+- It covers developer text only. For English reports, analyses, and summaries of findings, use [findings-writing](../findings-writing/README.md).
 - It does not govern chat replies, essays, or UI copy.
