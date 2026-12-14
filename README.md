@@ -15,6 +15,7 @@ Small tools and working rules for running AI coding agents, mainly Claude Code, 
 | [explain](claude-code/skills/explain/README.md) | Claude Code skill | Structures concept explanations and keeps LaTeX and Unicode formulas rendering cleanly in desktop chat UIs and terminals. |
 | [open-in-rex](claude-code/skills/open-in-rex/README.md) | Claude Code skill | Continues a Claude Code, Codex, or Antigravity CLI session in a new Rex terminal tab. `cresume` finds the session by title or ID. |
 | [oss-etiquette](claude-code/skills/oss-etiquette/README.md) | Claude Code skill | Keeps issues, pull requests, and review replies in public repositories polite and natural, like a human contributor. |
+| [reframe](claude-code/skills/reframe/README.md) | Claude Code skill | Teaches the expert vocabulary for what you are building, borrows terms from neighboring fields, and rewrites your description with them. |
 | [reflect](claude-code/skills/reflect/README.md) | Claude Code skill | Mines the active session transcript for durable lessons and proposes concrete edits to existing skills or agent rules. |
 | [report-writing](claude-code/skills/report-writing/README.md) | Claude Code skill | Sets rules for English reports, analyses, and summaries of findings saved as files. |
 | [show-me-your-work](claude-code/skills/show-me-your-work/README.md) | Claude Code skill | Maintains an append-only TSV decision trail for method and design choices, audited against the session transcript. |

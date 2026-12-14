@@ -20,6 +20,7 @@ Conventions for a skill in this folder:
 | [explain](explain/README.md) | Structure concept explanations and format LaTeX and Unicode formulas cleanly across desktop chat UIs and terminals. |
 | [open-in-rex](open-in-rex/README.md) | Continue a Claude Code, Codex, or Antigravity CLI session in a new Rex terminal tab, with the `cresume` command. |
 | [oss-etiquette](oss-etiquette/README.md) | Polite, natural tone for issues, pull requests, review replies, and discussions in public repositories. |
+| [reframe](reframe/README.md) | Teach the expert vocabulary for what you are building, borrow terms from neighboring fields, and rewrite the description with them. |
 | [reflect](reflect/README.md) | Mine the active session transcript for durable lessons and route them to concrete skill or rule edits. |
 | [report-writing](report-writing/README.md) | Rules for English reports, analyses, and summaries of findings saved as files. |
 | [show-me-your-work](show-me-your-work/README.md) | Keep an append-only TSV decision trail for method and design choices, audited against the session transcript. |
