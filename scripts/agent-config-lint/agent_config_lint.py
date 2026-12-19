@@ -189,8 +189,9 @@ def check_skills(cfg: dict[str, Any], hidden: frozenset[str] | set[str] = frozen
                 non_symlinks.append(name)
             elif os.path.realpath(dst) != os.path.realpath(src):
                 mismatched.append(f"{name} -> {os.path.realpath(dst)}")
+        extra = sorted(n for n, p in mirror_skills.items() if n not in canonical_skills and p.exists())
 
-        if missing or non_symlinks or mismatched:
+        if missing or non_symlinks or mismatched or extra:
             parts = []
             if missing:
                 parts.append(f"missing: {', '.join(missing)}")
@@ -198,6 +199,8 @@ def check_skills(cfg: dict[str, Any], hidden: frozenset[str] | set[str] = frozen
                 parts.append(f"copied dirs (not symlinks): {', '.join(non_symlinks)}")
             if mismatched:
                 parts.append(f"wrong targets: {', '.join(mismatched)}")
+            if extra:
+                parts.append(f"only in mirror: {', '.join(extra)}")
             findings.append(
                 Finding(
                     check="skill_sync",

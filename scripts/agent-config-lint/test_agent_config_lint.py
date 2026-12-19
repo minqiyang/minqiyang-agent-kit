@@ -177,6 +177,17 @@ class AgentConfigLintTests(unittest.TestCase):
             self.assertIn("skill_conflicts", failed_checks)
             self.assertIn("project_rule_pairs", failed_checks)
 
+    def test_catches_skill_only_in_mirror(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            policy = self._make_clean_env(Path(tmp))
+            only = Path(policy["skills"]["mirror_dirs"][0]) / "only-in-claude"
+            only.mkdir()
+            (only / "SKILL.md").write_text("---\nname: only-in-claude\n---\n", encoding="utf-8")
+
+            failed = [f for f in lint.run_all_checks(policy) if f.status == "FAIL"]
+            self.assertEqual([f.check for f in failed], ["skill_sync"])
+            self.assertIn("only in mirror: only-in-claude", failed[0].message)
+
     def test_rejects_project_pair_with_claude_md_as_the_real_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
