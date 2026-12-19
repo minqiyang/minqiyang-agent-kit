@@ -306,6 +306,17 @@ class AgentGuardTests(unittest.TestCase):
             )
         )
 
+    def test_allows_only_medium_high_and_xhigh_effort(self) -> None:
+        for effort in ("none", "minimal", "ultra", "persistent"):
+            cmd = f'codex exec -c model_reasoning_effort={effort} "check"'
+            self.assertIsNotNone(self._eval("Bash", {"command": cmd}), cmd)
+        for options in ({"reasoningEffort": "ultra"}, {"effort": "ultrathink"}):
+            self.assertIsNotNone(self._eval("mcp__t3-code__delegate_task", {"target": {"options": options}}), options)
+        for effort in ("medium", "high", "xhigh", "XHigh", '\'"xhigh"\''):
+            cmd = f'codex exec -c model_reasoning_effort={effort} "check"'
+            self.assertIsNone(self._eval("Bash", {"command": cmd}), cmd)
+        self.assertIsNone(self._eval("mcp__t3-code__delegate_task", {"target": {"options": {"effort": "xhigh"}}}))
+
     def test_ignores_unknown_or_malformed_input(self) -> None:
         self.assertEqual(agent_guard.main(["agent_guard.py"], io.StringIO("not-json")), 0)
         self.assertEqual(agent_guard.main(["agent_guard.py"], io.StringIO("{}")), 0)

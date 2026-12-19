@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 DEFAULT_POLICY_PATH = "~/.config/agent-guard/policy.json"
+DEFAULT_ALLOWED_EFFORTS = ["medium", "high", "xhigh"]
 
 
 @dataclasses.dataclass
@@ -466,16 +467,22 @@ def check_codex_config(cfg: dict[str, Any]) -> tuple[list[Finding], list[str]]:
         )
 
     banned_efforts = {e.lower() for e in cfg.get("banned_efforts", [])}
+    allowed_efforts = {e.lower() for e in cfg.get("allowed_efforts", DEFAULT_ALLOWED_EFFORTS)}
+
+    def effort_disallowed(value: str) -> bool:
+        low = value.lower()
+        return low in banned_efforts or (bool(allowed_efforts) and low not in allowed_efforts)
+
     efforts_found: list[str] = []
     for label, val in (
         ("model_reasoning_effort", data.get("model_reasoning_effort")),
         ("agents.default_subagent_reasoning_effort", (data.get("agents") or {}).get("default_subagent_reasoning_effort")),
     ):
-        if isinstance(val, str) and val.lower() in banned_efforts:
+        if isinstance(val, str) and effort_disallowed(val):
             efforts_found.append(f"{label}={val}")
     desktop_efforts = (data.get("desktop") or {}).get("enabled-reasoning-efforts") or []
     for e in desktop_efforts:
-        if isinstance(e, str) and e.lower() in banned_efforts:
+        if isinstance(e, str) and effort_disallowed(e):
             efforts_found.append(f"desktop.enabled-reasoning-efforts contains {e!r}")
     findings.append(
         Finding(

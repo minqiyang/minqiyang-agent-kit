@@ -21,6 +21,7 @@ DEFAULT_GUARD_CONFIG: dict[str, Any] = {
     "own_github_owners": [],
     "banned_models": ["sonnet"],
     "banned_efforts": ["low", "max"],
+    "allowed_efforts": ["medium", "high", "xhigh"],
     "codex_required_service_tier": "default",
 }
 
@@ -618,8 +619,9 @@ def _check_model_value(model: str, cfg: dict[str, Any]) -> str | None:
 
 def _check_effort_value(effort: str, cfg: dict[str, Any]) -> str | None:
     banned = {str(e).lower() for e in (cfg.get("banned_efforts") or []) if e}
-    low = effort.strip().lower()
-    if low in banned:
+    allowed = {str(e).lower() for e in (cfg.get("allowed_efforts") or []) if e}
+    low = effort.strip().strip("\"'").lower()
+    if low in banned or (allowed and low not in allowed):
         return (
             f"agent-guard: blocked disallowed reasoning effort {effort!r}. "
             "Use effort in [medium, high, xhigh]."

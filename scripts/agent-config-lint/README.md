@@ -11,7 +11,7 @@ A standalone Python linter that validates local AI coding agent configs, rule bu
 - **Dangling skill links**: fails when a skill folder (canonical, mirror, extra, or one listed in `skills.link_check_dirs`) holds a symlink whose target is gone.
 - **Project rule pairs**: verifies that in each listed project folder `AGENTS.md` is the real rule file and `CLAUDE.md` is a symlink to it.
 - **Claude settings alignment**: checks empty attribution, disabled plugins, absent banned `modelSettings` keys, and registered `PreToolUse` hooks.
-- **Codex config alignment**: checks `service_tier`, reasoning efforts, second-tier subagent model parity, disabled plugins, `features.hooks`, `hooks.json`, and duplicate lines in `default.rules`.
+- **Codex config alignment**: checks `service_tier`, reasoning efforts (each must be in `allowed_efforts`, default `medium`, `high`, and `xhigh`, and not in `banned_efforts`), second-tier subagent model parity, disabled plugins, `features.hooks`, `hooks.json`, and duplicate lines in `default.rules`.
 - **Antigravity hooks**: checks that each listed Antigravity `hooks.json` registers the required `PreToolUse` hooks in an enabled hook group.
 - **Stale hook references**: warns when project rule files still treat an inactive hook as active.
 - **Retired tool references**: fails when the global `AGENTS.md`, a project rule file, or a `SKILL.md` in `retired_tool_checks.skill_dirs` names a tool listed in `retired_tool_checks.tokens`. A line that says `retired`, `archived`, or `no longer` is ignored.

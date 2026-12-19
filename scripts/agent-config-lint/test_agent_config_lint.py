@@ -247,6 +247,21 @@ class AgentConfigLintTests(unittest.TestCase):
             self.assertIn("codex_default_rules", failed_checks)
             self.assertIn("stale_hook_refs", failed_checks)
 
+    def test_codex_efforts_allow_only_medium_high_and_xhigh(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            policy = self._make_clean_env(Path(tmp))
+            cfg = Path(policy["codex"]["config_path"])
+            clean = cfg.read_text(encoding="utf-8")
+            for old, new in (
+                ('model_reasoning_effort = "high"', 'model_reasoning_effort = "ultra"'),
+                ('model_reasoning_effort = "high"', 'model_reasoning_effort = "minimal"'),
+                ('default_subagent_reasoning_effort = "high"', 'default_subagent_reasoning_effort = "persistent"'),
+                ('["medium", "high", "xhigh"]', '["medium", "high", "xhigh", "ultra"]'),
+            ):
+                cfg.write_text(clean.replace(old, new), encoding="utf-8")
+                failed = [f.check for f in lint.run_all_checks(policy) if f.status == "FAIL"]
+                self.assertEqual(failed, ["codex_efforts"], new)
+
     def test_catches_banned_or_missing_scheduled_task_model(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
