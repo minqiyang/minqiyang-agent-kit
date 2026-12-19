@@ -306,6 +306,65 @@ class AgentGuardTests(unittest.TestCase):
             )
         )
 
+    def test_allows_only_medium_high_and_xhigh_effort(self) -> None:
+        for effort in ("none", "minimal", "ultra", "persistent"):
+            cmd = f'codex exec -c model_reasoning_effort={effort} "check"'
+            self.assertIsNotNone(self._eval("Bash", {"command": cmd}), cmd)
+        for options in ({"reasoningEffort": "ultra"}, {"effort": "ultrathink"}):
+            self.assertIsNotNone(self._eval("mcp__t3-code__delegate_task", {"target": {"options": options}}), options)
+        for effort in ("medium", "high", "xhigh", "XHigh", '\'"xhigh"\''):
+            cmd = f'codex exec -c model_reasoning_effort={effort} "check"'
+            self.assertIsNone(self._eval("Bash", {"command": cmd}), cmd)
+        self.assertIsNone(self._eval("mcp__t3-code__delegate_task", {"target": {"options": {"effort": "xhigh"}}}))
+
+    def test_checks_t3_cli_options_nested_codex_keys_and_thread_launch(self) -> None:
+        for cmd in (
+            "~/.t3/bin/t3 thread start --provider codex --model gpt-6.2-sol --option reasoningEffort=low --wait --json . -",
+            "t3 thread start --provider codex --option serviceTier=priority . -",
+            "t3 thread start --provider claudeAgent --option=effort=max . -",
+            "t3 thread start --provider antigravity --option thought_level=low . -",
+            "t3 thread start --provider claudeAgent --model claude-sonnet-5-5 . -",
+            'codex exec -c agents.default_subagent_reasoning_effort=low "check"',
+            'codex exec -c profiles.fast.service_tier=priority "check"',
+        ):
+            self.assertIsNotNone(self._eval("Bash", {"command": cmd}), cmd)
+        self.assertIsNone(
+            self._eval(
+                "Bash",
+                {"command": "t3 thread start --provider codex --option reasoningEffort=high --option serviceTier=default . -"},
+            )
+        )
+        self.assertIsNotNone(
+            self._eval("mcp__t3-code__delegate_task", {"target": {"model": "gemini-4-neon", "options": {"thought_level": "low"}}})
+        )
+        for options in ({"reasoningEffort": "low"}, {"serviceTier": "priority"}):
+            selection = {"instanceId": "codex", "model": "gpt-6.2-sol", "options": options}
+            self.assertIsNotNone(self._eval("mcp__t3-code__t3_thread_launch", {"title": "t", "modelSelection": selection}), options)
+        self.assertIsNotNone(
+            self._eval("mcp__t3-code__t3_thread_launch", {"title": "t", "modelSelection": {"instanceId": "c", "model": "claude-sonnet-5-5"}})
+        )
+        selection = {"instanceId": "codex", "model": "gpt-6.2-sol", "options": {"reasoningEffort": "high", "serviceTier": "default"}}
+        self.assertIsNone(self._eval("mcp__t3-code__t3_thread_launch", {"title": "t", "modelSelection": selection}))
+
+    def test_checks_t3_thread_configure_and_create_threads(self) -> None:
+        bad = ({"reasoningEffort": "low"}, {"serviceTier": "priority"})
+        for options in bad:
+            selection = {"instanceId": "codex", "model": "gpt-6.2-sol", "options": options}
+            self.assertIsNotNone(self._eval("mcp__t3-code__t3_thread_configure", {"modelSelection": selection}), options)
+            threads = [{"prompt": "a"}, {"prompt": "b", "target": {"model": "gpt-6.2-sol", "options": options}}]
+            self.assertIsNotNone(self._eval("mcp__t3-code__create_threads", {"threads": threads}), options)
+        self.assertIsNotNone(
+            self._eval("mcp__t3-code__t3_thread_configure", {"modelSelection": {"instanceId": "c", "model": "claude-sonnet-5-5"}})
+        )
+        self.assertIsNotNone(
+            self._eval("mcp__t3-code__create_threads", {"threads": [{"prompt": "a", "target": {"model": "claude-sonnet-5-5"}}]})
+        )
+        good = {"model": "gpt-6.2-sol", "options": {"reasoningEffort": "high", "serviceTier": "default"}}
+        self.assertIsNone(self._eval("mcp__t3-code__t3_thread_configure", {}))
+        self.assertIsNone(self._eval("mcp__t3-code__t3_thread_configure", {"modelSelection": {"instanceId": "codex", **good}}))
+        self.assertIsNone(self._eval("mcp__t3-code__create_threads", {"threads": [{"prompt": "a", "target": good}]}))
+        self.assertIsNone(self._eval("mcp__t3-code__create_threads", {"threads": "not-a-list"}))
+
     def test_ignores_unknown_or_malformed_input(self) -> None:
         self.assertEqual(agent_guard.main(["agent_guard.py"], io.StringIO("not-json")), 0)
         self.assertEqual(agent_guard.main(["agent_guard.py"], io.StringIO("{}")), 0)

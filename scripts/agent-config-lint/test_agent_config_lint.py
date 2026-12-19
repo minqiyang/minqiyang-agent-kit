@@ -177,6 +177,17 @@ class AgentConfigLintTests(unittest.TestCase):
             self.assertIn("skill_conflicts", failed_checks)
             self.assertIn("project_rule_pairs", failed_checks)
 
+    def test_catches_skill_only_in_mirror(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            policy = self._make_clean_env(Path(tmp))
+            only = Path(policy["skills"]["mirror_dirs"][0]) / "only-in-claude"
+            only.mkdir()
+            (only / "SKILL.md").write_text("---\nname: only-in-claude\n---\n", encoding="utf-8")
+
+            failed = [f for f in lint.run_all_checks(policy) if f.status == "FAIL"]
+            self.assertEqual([f.check for f in failed], ["skill_sync"])
+            self.assertIn("only in mirror: only-in-claude", failed[0].message)
+
     def test_rejects_project_pair_with_claude_md_as_the_real_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -221,6 +232,52 @@ class AgentConfigLintTests(unittest.TestCase):
             hooks.write_text(json.dumps({"agent-guard": group}), encoding="utf-8")
             self.assertEqual(failed_checks(), [])
 
+    def test_catches_disabled_narrowed_or_fake_guard_hooks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            policy = self._make_clean_env(Path(tmp))
+            settings = Path(policy["claude"]["path"])
+            codex_hooks = Path(policy["codex"]["hooks_path"])
+            clean = {p: p.read_text(encoding="utf-8") for p in (settings, codex_hooks)}
+
+            def failed_after(path: Path, change) -> list[str]:
+                data = json.loads(clean[path])
+                change(data)
+                path.write_text(json.dumps(data), encoding="utf-8")
+                failed = [f.check for f in lint.run_all_checks(policy) if f.status == "FAIL"]
+                path.write_text(clean[path], encoding="utf-8")
+                return failed
+
+            def entry(data: dict) -> dict:
+                return data["hooks"]["PreToolUse"][0]
+
+            self.assertEqual(failed_after(settings, lambda d: d.update(disableAllHooks=True)), ["claude_hooks_disabled"])
+            for path, check in ((settings, "claude_pretool_hook"), (codex_hooks, "codex_pretool_hook")):
+                self.assertEqual(failed_after(path, lambda d: entry(d).update(matcher="^Read$")), [check])
+                self.assertEqual(failed_after(path, lambda d: entry(d)["hooks"][0].update(command="true # agent_guard.py")), [check])
+                self.assertEqual(failed_after(path, lambda d: d["hooks"].update(PreToolUse=[])), [check])
+                for matcher in ("", "*", ".*"):
+                    self.assertEqual(failed_after(path, lambda d: entry(d).update(matcher=matcher)), [], matcher)
+                command = "python3 -B ~/.claude/hooks/agent_guard.py --exit-code-2"
+                self.assertEqual(failed_after(path, lambda d: entry(d)["hooks"][0].update(command=command)), [])
+
+    def test_catches_attribution_plugin_service_tier_and_hooks_feature(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            policy = self._make_clean_env(Path(tmp))
+            settings = Path(policy["claude"]["path"])
+            config = Path(policy["codex"]["config_path"])
+            clean = {p: p.read_text(encoding="utf-8") for p in (settings, config)}
+            for path, old, new, check in (
+                (settings, '"commit": ""', '"commit": "x"', "claude_attribution"),
+                (settings, '"composio@composio": false', '"composio@composio": true', "claude_plugins"),
+                (config, 'service_tier = "default"', 'service_tier = "fast"', "codex_service_tier"),
+                (config, "hooks = true", "hooks = false", "codex_hooks_feature"),
+            ):
+                self.assertIn(old, clean[path])
+                path.write_text(clean[path].replace(old, new), encoding="utf-8")
+                failed = [f.check for f in lint.run_all_checks(policy) if f.status == "FAIL"]
+                path.write_text(clean[path], encoding="utf-8")
+                self.assertEqual(failed, [check], new)
+
     def test_catches_codex_downgrade_duplicates_and_stale_hook_reference(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -246,6 +303,21 @@ class AgentConfigLintTests(unittest.TestCase):
             self.assertIn("codex_efforts", failed_checks)
             self.assertIn("codex_default_rules", failed_checks)
             self.assertIn("stale_hook_refs", failed_checks)
+
+    def test_codex_efforts_allow_only_medium_high_and_xhigh(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            policy = self._make_clean_env(Path(tmp))
+            cfg = Path(policy["codex"]["config_path"])
+            clean = cfg.read_text(encoding="utf-8")
+            for old, new in (
+                ('model_reasoning_effort = "high"', 'model_reasoning_effort = "ultra"'),
+                ('model_reasoning_effort = "high"', 'model_reasoning_effort = "minimal"'),
+                ('default_subagent_reasoning_effort = "high"', 'default_subagent_reasoning_effort = "persistent"'),
+                ('["medium", "high", "xhigh"]', '["medium", "high", "xhigh", "ultra"]'),
+            ):
+                cfg.write_text(clean.replace(old, new), encoding="utf-8")
+                failed = [f.check for f in lint.run_all_checks(policy) if f.status == "FAIL"]
+                self.assertEqual(failed, ["codex_efforts"], new)
 
     def test_catches_banned_or_missing_scheduled_task_model(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
