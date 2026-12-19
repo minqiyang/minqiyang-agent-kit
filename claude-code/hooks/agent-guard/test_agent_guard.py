@@ -12,7 +12,7 @@ import agent_guard
 class AgentGuardTests(unittest.TestCase):
     def setUp(self) -> None:
         self.cfg = dict(agent_guard.DEFAULT_GUARD_CONFIG)
-        env = {k: v for k, v in os.environ.items() if not k.startswith("AGENT_GUARD_")}
+        env = {k: v for k, v in os.environ.items() if not k.startswith("AGENT_GUARD_") and k != "GH_REPO"}
         env["AGENT_GUARD_POLICY"] = "/nonexistent/agent-guard-policy.json"
         patcher = mock.patch.dict(os.environ, env, clear=True)
         patcher.start()
