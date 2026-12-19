@@ -118,6 +118,7 @@ GH_TEXT_EDIT_FLAGS = ("-t", "--title", "-b", "--body", "-F", "--body-file")
 GH_TEXT_ALWAYS = {("pr", "create"), ("pr", "comment"), ("issue", "create"), ("issue", "comment")}
 GH_TEXT_WHEN_FLAGS = {("pr", "edit"), ("issue", "edit"), ("pr", "review")}
 GH_TEXT_COMMENT_SCOPES = {("issue", "close"), ("issue", "reopen"), ("pr", "close"), ("pr", "reopen")}
+GH_TEXT_NO_POST_FLAGS = ("-h", "--help", "-w", "--web")
 GH_API_TEXT_MUTATION_RE = re.compile(
     r"\b(?:create|update|add)(?:Discussion|DiscussionComment|Comment|Issue|IssueComment"
     r"|PullRequest|PullRequestReview|PullRequestReviewComment|PullRequestReviewThreadReply)\b"
@@ -346,6 +347,11 @@ def split_gh_api_args(args: list[str]) -> list[str]:
     return out
 
 
+def true_bool_flag(arg: str, flags: tuple[str, ...]) -> bool:
+    name, eq, value = arg.partition("=")
+    return name in flags and (not eq or value.lower() in ("true", "1", "t"))
+
+
 def public_text_command(tokens: list[str]) -> bool:
     if len(tokens) < 2 or os.path.basename(tokens[0]) != "gh":
         return False
@@ -363,7 +369,8 @@ def public_text_command(tokens: list[str]) -> bool:
         return False
     scope = (tokens[1], tokens[2])
     if scope in GH_TEXT_ALWAYS:
-        return True
+        no_post = GH_TEXT_NO_POST_FLAGS + (("--dry-run",) if scope == ("pr", "create") else ())
+        return not any(true_bool_flag(a, no_post) for a in tokens[3:])
     if scope in GH_TEXT_WHEN_FLAGS:
         return any(a.split("=", 1)[0] in GH_TEXT_EDIT_FLAGS for a in tokens[3:])
     if scope in GH_TEXT_COMMENT_SCOPES:

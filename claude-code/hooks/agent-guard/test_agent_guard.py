@@ -174,6 +174,11 @@ class AgentGuardTests(unittest.TestCase):
             "gh pr close 5 -cSuperseded",
             "gh issue reopen 5 --comment 'Reopening'",
             "gh pr reopen 5 -c 'Reopening'",
+            "gh pr create --title T --body B --help=false",
+            "gh pr create --title T --body B --web=false",
+            "gh issue create --title T --body B -w=0",
+            "gh pr create --title T --body B --dry-run=false",
+            "gh issue comment 5 --body hi --dry-run",
         ]
         for cmd in gated:
             reason = self._eval("Bash", {"command": cmd})
@@ -297,6 +302,16 @@ class AgentGuardTests(unittest.TestCase):
             "gh pr reopen 5",
             "gh api --method=GET repos/o/r/issues -f state=open",
             "gh api -XGET repos/o/r/issues -fstate=open",
+            "gh pr create --help",
+            "gh pr create --help=true",
+            "gh issue create -h",
+            "gh pr comment --help",
+            "gh issue comment -h",
+            "gh pr create --web",
+            "gh issue create -w --title T",
+            "gh pr comment 5 --web",
+            "gh pr create --dry-run --fill",
+            "gh pr create --title T --body B --dry-run",
         ):
             self.assertIsNone(self._eval("Bash", {"command": cmd}), cmd)
 
