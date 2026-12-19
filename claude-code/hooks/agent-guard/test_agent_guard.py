@@ -122,11 +122,24 @@ class AgentGuardTests(unittest.TestCase):
         self.assertIsNotNone(self._eval("Bash", {"command": "gh pr merge 42 --squash --admin"}))
         self.assertIsNotNone(self._eval("Bash", {"command": "npm publish"}))
         self.assertIsNotNone(self._eval("Bash", {"command": "uv publish"}))
+        for cmd in (
+            "git push -fu origin main",
+            "git push -uf origin main",
+            "git push origin +main",
+            "git push origin +HEAD:main",
+            "gh pr merge 42 --squash --admin=true",
+            "gh pr merge 42 --squash --admin=1",
+        ):
+            self.assertIsNotNone(self._eval("Bash", {"command": cmd}), cmd)
 
     def test_allows_safe_git_and_gh_commands(self) -> None:
         self.assertIsNone(self._eval("Bash", {"command": "git push origin feat/clean"}))
         self.assertIsNone(self._eval("Bash", {"command": "git push --force-with-lease origin feat/clean"}))
         self.assertIsNone(self._eval("Bash", {"command": "gh pr merge 42 --squash --auto"}))
+        self.assertIsNone(self._eval("Bash", {"command": "gh pr merge 42 --squash --admin=false"}))
+        self.assertIsNone(self._eval("Bash", {"command": "git push -u origin main"}))
+        self.assertIsNone(self._eval("Bash", {"command": "git push -o ci.skip origin main"}))
+        self.assertIsNone(self._eval("Bash", {"command": "git push -oforce origin main"}))
         self.assertIsNone(self._eval("Bash", {"command": "git reset --soft HEAD~1"}))
 
     def test_allow_override_env_for_force_and_publish(self) -> None:

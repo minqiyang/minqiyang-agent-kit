@@ -521,6 +521,19 @@ def segment_cwd(full_command: str, segment: str, cwd: str | None) -> str | None:
     return current
 
 
+def is_force_push_arg(arg: str) -> bool:
+    if not arg.startswith("-"):
+        return arg.startswith("+")
+    if arg.startswith("--"):
+        return False
+    for ch in arg[1:]:
+        if ch == "f":
+            return True
+        if ch == "o":
+            return False
+    return False
+
+
 def check_shell_segment(
     segment: str,
     full_command: str,
@@ -548,7 +561,7 @@ def check_shell_segment(
         if sub == "push" and cfg.get("block_destructive_git"):
             if os.environ.get("AGENT_GUARD_ALLOW_FORCE") != "1":
                 for arg in args:
-                    if arg in ("-f", "--force", "--mirror"):
+                    if arg in ("--force", "--mirror") or is_force_push_arg(arg):
                         return (
                             f"agent-guard: blocked `git push {arg}`. "
                             "Ask the user for explicit authorization before force-pushing "
@@ -567,7 +580,7 @@ def check_shell_segment(
         args = tokens[3:]
         if scope == ("pr", "merge") and cfg.get("block_merge_bypass"):
             for arg in args:
-                if arg in ("--admin", "--bypass-checks"):
+                if arg in ("--admin", "--bypass-checks") or arg.lower() in ("--admin=true", "--admin=1", "--admin=t"):
                     return (
                         f"agent-guard: blocked `gh pr merge {arg}`. "
                         "Never bypass required checks or branch protection."
