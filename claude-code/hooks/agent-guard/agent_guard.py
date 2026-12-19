@@ -386,7 +386,7 @@ def public_text_command(tokens: list[str]) -> bool:
     if scope in GH_TEXT_WHEN_FLAGS:
         return any(a.split("=", 1)[0] in GH_TEXT_EDIT_FLAGS for a in tokens[3:])
     if scope in GH_TEXT_COMMENT_SCOPES:
-        return any(a.startswith("-c") or a.split("=", 1)[0] == "--comment" for a in tokens[3:])
+        return any(re.match(r"-[a-z]*c", a) or a.split("=", 1)[0] == "--comment" for a in tokens[3:])
     return False
 
 
