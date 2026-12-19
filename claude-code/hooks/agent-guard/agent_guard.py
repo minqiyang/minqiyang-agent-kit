@@ -829,9 +829,15 @@ def evaluate(payload: dict[str, Any], cfg: dict[str, Any] | None = None) -> str 
                     return PUBLIC_TEXT_REASON + " MCP tools cannot carry that prefix: post with the gh CLI instead."
 
     if low_tool in ("agent", "task", "spawn_agent", "invoke_subagent") or any(
-        tok in low_tool for tok in ("delegate_task", "swarm", "t3_thread_launch")
+        tok in low_tool for tok in ("delegate_task", "swarm", "t3_thread_launch", "t3_thread_configure")
     ):
         return check_delegation_input(tool_input, cfg)
+
+    if "create_threads" in low_tool:
+        for thread in tool_input.get("threads") or []:
+            reason = check_delegation_input(thread, cfg) if isinstance(thread, dict) else None
+            if reason:
+                return reason
 
     return None
 

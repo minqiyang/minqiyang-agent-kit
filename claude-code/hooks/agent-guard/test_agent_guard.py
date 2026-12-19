@@ -346,6 +346,25 @@ class AgentGuardTests(unittest.TestCase):
         selection = {"instanceId": "codex", "model": "gpt-6.2-sol", "options": {"reasoningEffort": "high", "serviceTier": "default"}}
         self.assertIsNone(self._eval("mcp__t3-code__t3_thread_launch", {"title": "t", "modelSelection": selection}))
 
+    def test_checks_t3_thread_configure_and_create_threads(self) -> None:
+        bad = ({"reasoningEffort": "low"}, {"serviceTier": "priority"})
+        for options in bad:
+            selection = {"instanceId": "codex", "model": "gpt-6.2-sol", "options": options}
+            self.assertIsNotNone(self._eval("mcp__t3-code__t3_thread_configure", {"modelSelection": selection}), options)
+            threads = [{"prompt": "a"}, {"prompt": "b", "target": {"model": "gpt-6.2-sol", "options": options}}]
+            self.assertIsNotNone(self._eval("mcp__t3-code__create_threads", {"threads": threads}), options)
+        self.assertIsNotNone(
+            self._eval("mcp__t3-code__t3_thread_configure", {"modelSelection": {"instanceId": "c", "model": "claude-sonnet-5-5"}})
+        )
+        self.assertIsNotNone(
+            self._eval("mcp__t3-code__create_threads", {"threads": [{"prompt": "a", "target": {"model": "claude-sonnet-5-5"}}]})
+        )
+        good = {"model": "gpt-6.2-sol", "options": {"reasoningEffort": "high", "serviceTier": "default"}}
+        self.assertIsNone(self._eval("mcp__t3-code__t3_thread_configure", {}))
+        self.assertIsNone(self._eval("mcp__t3-code__t3_thread_configure", {"modelSelection": {"instanceId": "codex", **good}}))
+        self.assertIsNone(self._eval("mcp__t3-code__create_threads", {"threads": [{"prompt": "a", "target": good}]}))
+        self.assertIsNone(self._eval("mcp__t3-code__create_threads", {"threads": "not-a-list"}))
+
     def test_ignores_unknown_or_malformed_input(self) -> None:
         self.assertEqual(agent_guard.main(["agent_guard.py"], io.StringIO("not-json")), 0)
         self.assertEqual(agent_guard.main(["agent_guard.py"], io.StringIO("{}")), 0)
