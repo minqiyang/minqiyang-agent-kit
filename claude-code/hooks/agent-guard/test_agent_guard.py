@@ -12,6 +12,11 @@ import agent_guard
 class AgentGuardTests(unittest.TestCase):
     def setUp(self) -> None:
         self.cfg = dict(agent_guard.DEFAULT_GUARD_CONFIG)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("AGENT_GUARD_") and k != "GH_REPO"}
+        env["AGENT_GUARD_POLICY"] = "/nonexistent/agent-guard-policy.json"
+        patcher = mock.patch.dict(os.environ, env, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def _eval(self, tool_name: str, tool_input: dict) -> str | None:
         return agent_guard.evaluate({"tool_name": tool_name, "tool_input": tool_input}, cfg=self.cfg)
@@ -117,11 +122,59 @@ class AgentGuardTests(unittest.TestCase):
         self.assertIsNotNone(self._eval("Bash", {"command": "gh pr merge 42 --squash --admin"}))
         self.assertIsNotNone(self._eval("Bash", {"command": "npm publish"}))
         self.assertIsNotNone(self._eval("Bash", {"command": "uv publish"}))
+        for cmd in (
+            "git push -fu origin main",
+            "git push -uf origin main",
+            "git push origin +main",
+            "git push origin +HEAD:main",
+            "gh pr merge 42 --squash --admin=true",
+            "gh pr merge 42 --squash --admin=1",
+        ):
+            self.assertIsNotNone(self._eval("Bash", {"command": cmd}), cmd)
+
+    def test_checks_commands_inside_shell_syntax(self) -> None:
+        trailer = "Co-Authored-By: Claude <noreply@anthropic.com>"
+        for cmd in (
+            "(cd repo && git reset --hard)",
+            "( cd repo && git reset --hard )",
+            "sleep 1 & git push --force origin main",
+            "if true; then git push -f origin main; fi",
+            "if (git reset --hard); then :; fi",
+            "while true; do git push -f; done",
+            "{ git reset --hard; }",
+            "! git reset --hard",
+            "bash -c 'git push --force origin main'",
+            "sh -lc 'git reset --hard'",
+            'zsh -c "cd repo && git push -f"',
+            "(gh issue comment 5 --body hi)",
+            "for i in 1; do gh issue comment $i --body hi; done",
+            f'(git commit -m "fix\n\n{trailer}")',
+            f'git add -A & git commit -m "fix\n\n{trailer}"',
+            f'if true; then git commit -m "fix\n\n{trailer}"; fi',
+        ):
+            self.assertIsNotNone(self._eval("Bash", {"command": cmd}), cmd)
+        for cmd in (
+            "make test 2>&1 | tee log",
+            "git push origin main 2>&1",
+            "git status &>/dev/null",
+            "git fetch >&2",
+            "sleep 1 &",
+            "cd repo && (git status)",
+            'echo "(git reset --hard)"',
+            "bash -c 'git status'",
+            "bash script.sh",
+            "git log --format='%(refname)'",
+        ):
+            self.assertIsNone(self._eval("Bash", {"command": cmd}), cmd)
 
     def test_allows_safe_git_and_gh_commands(self) -> None:
         self.assertIsNone(self._eval("Bash", {"command": "git push origin feat/clean"}))
         self.assertIsNone(self._eval("Bash", {"command": "git push --force-with-lease origin feat/clean"}))
         self.assertIsNone(self._eval("Bash", {"command": "gh pr merge 42 --squash --auto"}))
+        self.assertIsNone(self._eval("Bash", {"command": "gh pr merge 42 --squash --admin=false"}))
+        self.assertIsNone(self._eval("Bash", {"command": "git push -u origin main"}))
+        self.assertIsNone(self._eval("Bash", {"command": "git push -o ci.skip origin main"}))
+        self.assertIsNone(self._eval("Bash", {"command": "git push -oforce origin main"}))
         self.assertIsNone(self._eval("Bash", {"command": "git reset --soft HEAD~1"}))
 
     def test_allow_override_env_for_force_and_publish(self) -> None:
@@ -143,6 +196,25 @@ class AgentGuardTests(unittest.TestCase):
             "gh api repos/o/r/issues/5/comments -f body=hi",
             "gh api -X PATCH repos/o/r/pulls/5 -f title=x",
             "cd repo && gh issue create --title t --body b",
+            "gh api repos/o/r/issues/5/comments --raw-field=body=hi",
+            "gh api repos/o/r/issues/5/comments --field=body=hi",
+            "gh api repos/o/r/issues/5/comments -fbody=hi",
+            "gh api repos/o/r/issues/5/comments -Fbody=@msg.txt",
+            "gh api --method=POST repos/o/r/issues/5/comments --raw-field=body=hi",
+            "gh api -XPOST repos/o/r/issues/5/comments --input=body.json",
+            "gh api --input=body.json repos/o/r/issues/5/comments",
+            "gh issue close 5 --comment 'Fixed, thanks!'",
+            "gh issue close 5 --comment=Fixed",
+            "gh pr close 5 -c 'Superseded'",
+            "gh pr close 5 -cSuperseded",
+            "gh pr close 5 -dc Superseded",
+            "gh issue reopen 5 --comment 'Reopening'",
+            "gh pr reopen 5 -c 'Reopening'",
+            "gh pr create --title T --body B --help=false",
+            "gh pr create --title T --body B --web=false",
+            "gh issue create --title T --body B -w=0",
+            "gh pr create --title T --body B --dry-run=false",
+            "gh issue comment 5 --body hi --dry-run",
         ]
         for cmd in gated:
             reason = self._eval("Bash", {"command": cmd})
@@ -150,6 +222,7 @@ class AgentGuardTests(unittest.TestCase):
             self.assertIn("humanize skill", reason)
         for cmd in gated:
             self.assertIsNone(self._eval("Bash", {"command": "AGENT_GUARD_PUBLIC_TEXT_OK=1 " + cmd.split("&& ")[-1]}), cmd)
+        self.assertIsNone(self._eval("Bash", {"command": "(AGENT_GUARD_PUBLIC_TEXT_OK=1 gh issue comment 5 --body hi)"}))
         with mock.patch.dict(os.environ, {"AGENT_GUARD_PUBLIC_TEXT_OK": "1"}):
             self.assertIsNone(self._eval("Bash", {"command": gated[0]}))
 
@@ -192,9 +265,82 @@ class AgentGuardTests(unittest.TestCase):
             self.assertIsNotNone(agent_guard.evaluate({"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": other}, cfg=self.cfg))
             moved = f"cd {other} && {cmd}"
             self.assertIsNotNone(agent_guard.evaluate({"tool_name": "Bash", "tool_input": {"command": moved}, "cwd": own}, cfg=self.cfg))
+            for wrapped in (f"({moved})", f"bash -c '{moved}'"):
+                self.assertIsNotNone(agent_guard.evaluate({"tool_name": "Bash", "tool_input": {"command": wrapped}, "cwd": own}, cfg=self.cfg), wrapped)
             back = f"cd {own} && {cmd}"
             self.assertIsNone(agent_guard.evaluate({"tool_name": "Bash", "tool_input": {"command": back}, "cwd": other}, cfg=self.cfg))
             self.assertIsNotNone(agent_guard.evaluate({"tool_name": "Bash", "tool_input": {"command": f"cd $X && {cmd}"}, "cwd": own}, cfg=self.cfg))
+
+    def test_own_repo_target_follows_gh_repo_resolution(self) -> None:
+        self.cfg["own_github_owners"] = ["me"]
+
+        def run(command: str, cwd: str) -> str | None:
+            payload = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": cwd}
+            return agent_guard.evaluate(payload, cfg=self.cfg)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            remotes = {
+                "fork": [("origin", "git@github.com:me/fork.git")],
+                "other": [("origin", "https://github.com/other/tools.git")],
+                "forkclone": [("origin", "git@github.com:me/proj.git"), ("upstream", "https://github.com/other/proj.git")],
+                "named": [("origin", "git@github.com:me/proj.git")],
+                "ownupstream": [("origin", "git@github.com:other/proj.git"), ("upstream", "https://github.com/me/proj.git")],
+            }
+            for name, pairs in remotes.items():
+                path = os.path.join(tmp, name)
+                subprocess.run(["git", "init", "-q", path], check=True)
+                for remote, url in pairs:
+                    subprocess.run(["git", "-C", path, "remote", "add", remote, url], check=True)
+            config = (
+                ("forkclone", "remote.upstream.gh-resolved", "base"),
+                ("named", "remote.origin.gh-resolved", "other/proj"),
+                ("ownupstream", "remote.upstream.gh-resolved", "base"),
+            )
+            for name, key, value in config:
+                subprocess.run(["git", "-C", os.path.join(tmp, name), "config", key, value], check=True)
+            fork = os.path.join(tmp, "fork")
+            other = os.path.join(tmp, "other")
+            for cmd in (
+                "gh pr create --draft --repo upstream/proj --title T --body B",
+                "gh pr create -d -R upstream/proj -t T -b B",
+                "gh pr create --fill --repo upstream/proj",
+                "gh pr create -Rupstream/proj --title T --body B",
+                "gh pr create -R=upstream/proj --title T --body B",
+                "gh pr create -dR upstream/proj --title T --body B",
+                "GH_REPO=upstream/proj gh pr create --title T --body B",
+                "env GH_REPO=upstream/proj gh pr create --title T --body B",
+                "(GH_REPO=upstream/proj gh pr create --title T --body B)",
+            ):
+                self.assertIsNotNone(run(cmd, fork), cmd)
+            with mock.patch.dict(os.environ, {"GH_REPO": "upstream/proj"}):
+                self.assertIsNotNone(run("gh pr create --title T --body B", fork))
+            for name in ("forkclone", "named"):
+                self.assertIsNotNone(run("gh pr create --title t --body b", os.path.join(tmp, name)), name)
+            for cmd in (
+                "gh pr create --draft --repo me/tools --title T --body B",
+                "gh pr create -Rme/tools --title T --body B",
+                "gh pr create -R=me/tools --title T --body B",
+                "GH_REPO=me/tools gh pr create --title T --body B",
+            ):
+                self.assertIsNone(run(cmd, other), cmd)
+            self.assertIsNone(run("gh pr create --title t --body b", os.path.join(tmp, "ownupstream")))
+            self.assertIsNone(run("gh pr create --title t --body b", fork))
+            for cmd in (
+                'gh pr create --title T --body "- Fix the README link"',
+                'gh pr edit 5 --body "- Rename the PR template"',
+            ):
+                self.assertIsNone(run(cmd, fork), cmd)
+            for cmd in (
+                "GH_REPO=me/tools gh pr edit https://github.com/other/proj/pull/5 --title T",
+                "gh pr edit https://github.com/other/proj/pull/5 -R me/tools --title T",
+                "gh pr create --fill --body https://github.com/me/tools/issues/1",
+            ):
+                self.assertIsNotNone(run(cmd, other), cmd)
+            for cmd in (
+                "GH_REPO=other/proj gh pr edit https://github.com/me/tools/pull/5 --title T",
+                "gh pr edit https://github.com/me/tools/pull/5 -R other/proj --title T",
+            ):
+                self.assertIsNone(run(cmd, other), cmd)
 
     def test_public_text_gate_leaves_reads_and_label_edits_alone(self) -> None:
         for cmd in (
@@ -205,6 +351,25 @@ class AgentGuardTests(unittest.TestCase):
             "gh api repos/o/r/issues/5/comments",
             "gh api graphql -f query='{ repository(owner:\"o\", name:\"r\"){ id } }'",
             "gh pr review 5 --approve",
+            "gh issue close 5",
+            "gh issue close 5 --reason 'not planned'",
+            "gh pr close 5 --delete-branch",
+            "gh pr close 5 -d",
+            "gh issue close 5 -Rcli/cli",
+            "gh issue reopen 5",
+            "gh pr reopen 5",
+            "gh api --method=GET repos/o/r/issues -f state=open",
+            "gh api -XGET repos/o/r/issues -fstate=open",
+            "gh pr create --help",
+            "gh pr create --help=true",
+            "gh issue create -h",
+            "gh pr comment --help",
+            "gh issue comment -h",
+            "gh pr create --web",
+            "gh issue create -w --title T",
+            "gh pr comment 5 --web",
+            "gh pr create --dry-run --fill",
+            "gh pr create --title T --body B --dry-run",
         ):
             self.assertIsNone(self._eval("Bash", {"command": cmd}), cmd)
 
@@ -309,6 +474,44 @@ class AgentGuardTests(unittest.TestCase):
     def test_ignores_unknown_or_malformed_input(self) -> None:
         self.assertEqual(agent_guard.main(["agent_guard.py"], io.StringIO("not-json")), 0)
         self.assertEqual(agent_guard.main(["agent_guard.py"], io.StringIO("{}")), 0)
+
+    def test_policy_values_of_the_wrong_type_keep_defaults(self) -> None:
+        opus = {"tool_name": "Agent", "tool_input": {"model": "claude-opus-5-5"}}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "policy.json")
+            for guard, blocked in (
+                ({"banned_models": "sonnet", "own_github_owners": "me", "block_publish": "no", "codex_required_service_tier": 1}, False),
+                ({"banned_models": [1, "opus"]}, False),
+                ({"banned_models": ["opus"]}, True),
+            ):
+                with open(path, "w", encoding="utf-8") as fh:
+                    json.dump({"guard": guard}, fh)
+                with mock.patch.dict(os.environ, {"AGENT_GUARD_POLICY": path}):
+                    cfg = agent_guard.load_guard_config()
+                    self.assertEqual(agent_guard.evaluate(opus) is not None, blocked, guard)
+                if not blocked:
+                    self.assertEqual(cfg, agent_guard.DEFAULT_GUARD_CONFIG, guard)
+
+    def test_bad_paths_do_not_turn_other_checks_off(self) -> None:
+        cmd = "git commit -F 'a\x00b' -m \"fix\n\nCo-Authored-By: Claude <noreply@anthropic.com>\""
+        buf = io.StringIO()
+        with mock.patch("sys.stdout", buf):
+            rc = agent_guard.main(["agent_guard.py"], io.StringIO(json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}})))
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(buf.getvalue())["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.cfg["own_github_owners"] = ["me"]
+        self.assertIsNotNone(self._eval("Bash", {"command": "cd 'a\x00b' && gh pr create --title t --body b"}))
+
+    def test_main_exits_zero_when_a_check_crashes(self) -> None:
+        payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": "git status"}})
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(agent_guard, "evaluate", side_effect=RuntimeError("boom")), \
+                mock.patch("sys.stdout", out), mock.patch("sys.stderr", err):
+            rc = agent_guard.main(["agent_guard.py"], io.StringIO(payload))
+        self.assertEqual(rc, 0)
+        self.assertEqual(out.getvalue(), "")
+        self.assertEqual(len(err.getvalue().splitlines()), 1)
+        self.assertIn("boom", err.getvalue())
 
     def test_main_outputs_json_deny_and_exit2_mode(self) -> None:
         payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": "git reset --hard"}})

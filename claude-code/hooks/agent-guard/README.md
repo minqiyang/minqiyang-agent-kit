@@ -7,12 +7,12 @@ A `PreToolUse` hook for Claude Code, Codex, and Antigravity that blocks recurrin
 `agent_guard.py` reads the `PreToolUse` JSON event from stdin and denies calls that match any enabled guard:
 
 - **No AI attribution**: blocks `git commit`, `git tag`, `gh pr`, `gh issue`, `gh release`, and PR or issue MCP tool calls whose text includes AI trailers (`Co-Authored-By:` naming an AI tool or model, `Generated with`, `Claude-Session:`, or `🤖`). The hook also reads the file that `-F`, `--file`, `--body-file`, or `--notes-file` names. For MCP tools that push files, it checks only the commit message.
-- **Destructive and bypass commands**: blocks `git push --force`, `git push -f`, `git push --mirror`, `git reset --hard`, `gh pr merge --admin`, `gh pr merge --bypass-checks`, and package publish commands (`npm`, `pnpm`, `yarn`, `cargo`, `uv`, `poetry`, and `twine`).
+- **Destructive and bypass commands**: blocks `git push --force`, `git push -f` (also inside a short flag group such as `-fu`), `git push --mirror`, `git push` with a refspec that starts with `+`, `git reset --hard`, `gh pr merge --admin` (and `--admin=true`), and package publish commands (`npm`, `pnpm`, `yarn`, `cargo`, `uv`, `poetry`, and `twine`).
 - **Model and effort rules**: blocks banned model substrings (default: `sonnet`), banned reasoning efforts (default: `low` and `max`), and non-default Codex `service_tier` values on subagent calls, delegation tools, and `claude` or `codex` CLI invocations.
 - **Ardia only**: blocks shell commands that launch another browser directly, either its binary (for example headless Microsoft Edge or Google Chrome screenshots) or `open -a`/`open -b` with that browser. The denial points the agent to `ardia browse open file://…` and `ardia browse screenshot`. Plain `open <url>`, Ardia itself, and Playwright or Puppeteer test browsers stay allowed.
-- **Public GitHub text**: blocks `gh pr create`, `gh pr comment`, `gh issue create`, `gh issue comment`, `gh pr edit`, `gh issue edit`, and `gh pr review` when they carry a title or body, `gh api` calls that write to issues, pull requests, or discussions, and MCP tools that post that text. The denial says that the user must approve the exact text, and that a long post goes through the `humanize` skill (the local Cadence model) unless a project rule names another writer. In repositories whose GitHub owner is listed in `own_github_owners` in the policy file, opening or editing a pull request (`gh pr create`, `gh pr edit`, `gh api` on `repos/<owner>/<repo>/pulls[/<n>]`, and MCP pull request create or update tools) needs no approval; comments, reviews, replies, and issues there stay gated. The hook finds the owner from `--repo`, a GitHub URL argument, the `gh api` endpoint, or the `origin` remote of the working directory (following any `cd` earlier in the command); when it cannot tell, the gate applies. To post after the approval, rerun the `gh` command with the prefix `AGENT_GUARD_PUBLIC_TEXT_OK=1`. MCP tools cannot carry the prefix, so post with the `gh` CLI. Reads and label edits stay allowed.
+- **Public GitHub text**: blocks `gh pr create`, `gh pr comment`, `gh issue create`, `gh issue comment`, `gh pr edit`, `gh issue edit`, and `gh pr review` when they carry a title or body, `gh issue close`, `gh issue reopen`, `gh pr close`, and `gh pr reopen` when they carry a comment, `gh api` calls that write to issues, pull requests, or discussions, and MCP tools that post that text. The denial says that the user must approve the exact text, and that a long post goes through the `humanize` skill (the local Cadence model) unless a project rule names another writer. In repositories whose GitHub owner is listed in `own_github_owners` in the policy file, opening or editing a pull request (`gh pr create`, `gh pr edit`, `gh api` on `repos/<owner>/<repo>/pulls[/<n>]`, and MCP pull request create or update tools) needs no approval; comments, reviews, replies, and issues there stay gated. The hook finds the owner from the pull request URL that `gh pr edit` takes (gh lets it override `-R` and `GH_REPO`), `-R` or `--repo` in any position, the `GH_REPO` variable, the `gh api` endpoint, the default repository that `gh repo set-default` stores, or the `origin` remote of the working directory (following any `cd` earlier in the command); when it cannot tell, the gate applies. To post after the approval, rerun the `gh` command with the prefix `AGENT_GUARD_PUBLIC_TEXT_OK=1`. MCP tools cannot carry the prefix, so post with the `gh` CLI. Reads, label edits, `--help`, `--web` (the user writes the text in the browser), and `gh pr create --dry-run` stay allowed.
 
-On input that the hook does not recognize, it exits `0` with no output so it does not break a session.
+On input that the hook does not recognize, it exits `0` with no output so it does not break a session. If a check fails with an error, the hook prints one line to stderr, exits `0`, and the call goes ahead.
 
 ## Why
 
@@ -69,6 +69,8 @@ All settings are optional. Place a JSON file at `~/.config/agent-guard/policy.js
 }
 ```
 
+A value of the wrong type (for example a string where the example has a list of strings) is ignored, and the default applies.
+
 Environment overrides for explicitly authorized one-off commands:
 
 - `AGENT_GUARD_DISABLE=1`: turns all checks off for the process.
@@ -81,12 +83,14 @@ Environment overrides for explicitly authorized one-off commands:
 ## Test
 
 ```bash
-python3 -m unittest test_agent_guard.py
+python3 -m unittest test_agent_guard.py test_install.py
 ```
+
+`test_install.py` runs `install.sh` with a temporary `HOME` and is skipped when `jq` is not installed.
 
 ## Limits
 
 - The hook inspects only tool inputs that the harness passes to `PreToolUse`. It cannot inspect commits created outside the agent or prompts edited inside a web UI.
 - The hook does not scan file writes (`Write`, `Edit`, `write_file`), because a rules file that names the banned strings would be blocked. It reads a message file only if the file exists when the command starts, resolved against the event's working directory and any `git -C` path; it does not follow a `cd` earlier in the same command.
-- `git push --force-with-lease` is allowed by default; only `--force`, `-f`, and `--mirror` are blocked.
-- Shell splitting covers standard POSIX quoting (`&&`, `||`, `;`, `|`, and newlines). Complex nested shell evaluations (such as `eval` or base64-decoded commands) are not parsed.
+- `git push --force-with-lease` is allowed by default; only `--force`, `-f`, `--mirror`, and `+` refspecs are blocked.
+- Shell splitting follows POSIX quoting and splits on `&&`, `||`, `;`, `|`, `&` (not in redirections such as `2>&1` or `&>`), and newlines. The hook looks through subshell parentheses, `{ }` groups, `!`, and the keywords `if`, `then`, `elif`, `else`, `do`, `while`, and `until`, and checks the command string of `sh -c`, `bash -c`, `zsh -c`, and `dash -c`. It does not parse `case` branches, functions, command substitution (`$(...)` or backticks), `eval`, or encoded commands such as base64.

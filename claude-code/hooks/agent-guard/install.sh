@@ -28,6 +28,7 @@ fi
 
 cmd="python3 '$script'"
 tmp="$(mktemp)"
+trap 'rm -f "$tmp"' EXIT
 jq --arg cmd "$cmd" '
   .hooks = (.hooks // {})
   | if any(.hooks.PreToolUse[]?.hooks[]?; (.command // "") | contains("agent_guard.py")) then .
@@ -40,7 +41,8 @@ jq --arg cmd "$cmd" '
     }])
     end
 ' "$target" > "$tmp"
-mv "$tmp" "$target"
+cat "$tmp" > "$target"
+rm -f "$tmp"
 
 echo "installed: $script"
 echo "PreToolUse guard in $target:"
