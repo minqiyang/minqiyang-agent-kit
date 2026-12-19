@@ -201,6 +201,60 @@ class AgentGuardTests(unittest.TestCase):
             self.assertIsNone(agent_guard.evaluate({"tool_name": "Bash", "tool_input": {"command": back}, "cwd": other}, cfg=self.cfg))
             self.assertIsNotNone(agent_guard.evaluate({"tool_name": "Bash", "tool_input": {"command": f"cd $X && {cmd}"}, "cwd": own}, cfg=self.cfg))
 
+    def test_own_repo_target_follows_gh_repo_resolution(self) -> None:
+        self.cfg["own_github_owners"] = ["me"]
+
+        def run(command: str, cwd: str) -> str | None:
+            payload = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": cwd}
+            return agent_guard.evaluate(payload, cfg=self.cfg)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            remotes = {
+                "fork": [("origin", "git@github.com:me/fork.git")],
+                "other": [("origin", "https://github.com/other/tools.git")],
+                "forkclone": [("origin", "git@github.com:me/proj.git"), ("upstream", "https://github.com/other/proj.git")],
+                "named": [("origin", "git@github.com:me/proj.git")],
+                "ownupstream": [("origin", "git@github.com:other/proj.git"), ("upstream", "https://github.com/me/proj.git")],
+            }
+            for name, pairs in remotes.items():
+                path = os.path.join(tmp, name)
+                subprocess.run(["git", "init", "-q", path], check=True)
+                for remote, url in pairs:
+                    subprocess.run(["git", "-C", path, "remote", "add", remote, url], check=True)
+            config = (
+                ("forkclone", "remote.upstream.gh-resolved", "base"),
+                ("named", "remote.origin.gh-resolved", "other/proj"),
+                ("ownupstream", "remote.upstream.gh-resolved", "base"),
+            )
+            for name, key, value in config:
+                subprocess.run(["git", "-C", os.path.join(tmp, name), "config", key, value], check=True)
+            fork = os.path.join(tmp, "fork")
+            other = os.path.join(tmp, "other")
+            for cmd in (
+                "gh pr create --draft --repo upstream/proj --title T --body B",
+                "gh pr create -d -R upstream/proj -t T -b B",
+                "gh pr create --fill --repo upstream/proj",
+                "gh pr create -Rupstream/proj --title T --body B",
+                "gh pr create -R=upstream/proj --title T --body B",
+                "gh pr create -dR upstream/proj --title T --body B",
+                "GH_REPO=upstream/proj gh pr create --title T --body B",
+                "env GH_REPO=upstream/proj gh pr create --title T --body B",
+            ):
+                self.assertIsNotNone(run(cmd, fork), cmd)
+            with mock.patch.dict(os.environ, {"GH_REPO": "upstream/proj"}):
+                self.assertIsNotNone(run("gh pr create --title T --body B", fork))
+            for name in ("forkclone", "named"):
+                self.assertIsNotNone(run("gh pr create --title t --body b", os.path.join(tmp, name)), name)
+            for cmd in (
+                "gh pr create --draft --repo me/tools --title T --body B",
+                "gh pr create -Rme/tools --title T --body B",
+                "gh pr create -R=me/tools --title T --body B",
+                "GH_REPO=me/tools gh pr create --title T --body B",
+            ):
+                self.assertIsNone(run(cmd, other), cmd)
+            self.assertIsNone(run("gh pr create --title t --body b", os.path.join(tmp, "ownupstream")))
+            self.assertIsNone(run("gh pr create --title t --body b", fork))
+
     def test_public_text_gate_leaves_reads_and_label_edits_alone(self) -> None:
         for cmd in (
             "gh pr view 5 --json title",

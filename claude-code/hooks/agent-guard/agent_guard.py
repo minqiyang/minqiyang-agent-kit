@@ -378,12 +378,12 @@ def repo_flag_owner(value: str) -> str | None:
     return None
 
 
-def git_origin_owner(cwd: str | None) -> str | None:
+def git_origin_owner(cwd: str | None, remote: str = "origin") -> str | None:
     if not cwd:
         return None
     try:
         url = subprocess.run(
-            ["git", "-C", cwd, "remote", "get-url", "origin"],
+            ["git", "-C", cwd, "remote", "get-url", remote],
             capture_output=True, text=True, timeout=2, check=False,
         ).stdout.strip()
     except (OSError, subprocess.SubprocessError):
@@ -392,21 +392,50 @@ def git_origin_owner(cwd: str | None) -> str | None:
     return match.group(1) if match else None
 
 
-def gh_target_owner(tokens: list[str], cwd: str | None) -> str | None:
+def gh_default_owner(cwd: str | None) -> str | None:
+    if not cwd:
+        return None
+    try:
+        lines = subprocess.run(
+            ["git", "-C", cwd, "config", "--get-regexp", r"^remote\..*\.gh-resolved$"],
+            capture_output=True, text=True, timeout=2, check=False,
+        ).stdout.splitlines()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if not lines:
+        return git_origin_owner(cwd)
+    key, _, value = lines[0].partition(" ")
+    if value.strip() == "base":
+        return git_origin_owner(cwd, key[len("remote.") : -len(".gh-resolved")])
+    return repo_flag_owner(value.strip())
+
+
+def gh_target_owner(tokens: list[str], cwd: str | None, raw_tokens: list[str]) -> str | None:
     args = tokens[1:]
     if args and args[0] == "api":
         match = GH_API_OWNER_RE.search(gh_api_endpoint(args[1:]))
         return match.group(1) if match else None
-    positional: list[str] = []
-    skip = False
     for i, arg in enumerate(args):
-        if skip:
-            skip = False
-            continue
         if arg in ("-R", "--repo"):
             return repo_flag_owner(args[i + 1]) if i + 1 < len(args) else None
         if arg.startswith("--repo="):
             return repo_flag_owner(arg.split("=", 1)[1])
+        if arg.startswith("-R"):
+            return repo_flag_owner(arg[2:].removeprefix("="))
+        if arg.startswith("-") and not arg.startswith("--") and "R" in arg:
+            return None
+    prefix = raw_tokens[: len(raw_tokens) - len(tokens)]
+    env_repo = next((t.split("=", 1)[1] for t in reversed(prefix) if t.startswith("GH_REPO=")), None)
+    if env_repo is None:
+        env_repo = os.environ.get("GH_REPO")
+    if env_repo:
+        return repo_flag_owner(env_repo)
+    positional: list[str] = []
+    skip = False
+    for arg in args:
+        if skip:
+            skip = False
+            continue
         if arg.startswith("-"):
             skip = "=" not in arg
             continue
@@ -415,7 +444,7 @@ def gh_target_owner(tokens: list[str], cwd: str | None) -> str | None:
         match = GITHUB_OWNER_RE.match(arg.removeprefix("https://").removeprefix("http://"))
         if match:
             return match.group(1)
-    return git_origin_owner(cwd)
+    return gh_default_owner(cwd)
 
 
 GH_API_PR_PATH_RE = re.compile(r"(?:^|/)repos/[^/\s]+/[^/\s]+/pulls(?:/\d+)?$")
@@ -540,7 +569,7 @@ def check_shell_segment(
     if cfg.get("gate_public_text") and public_text_command(tokens):
         if not public_text_approved(raw_tokens):
             own = own_pr_text_command(tokens) and is_own_owner(
-                gh_target_owner(tokens, segment_cwd(full_command, segment, cwd)), cfg
+                gh_target_owner(tokens, segment_cwd(full_command, segment, cwd), raw_tokens), cfg
             )
             if not own:
                 return PUBLIC_TEXT_REASON
