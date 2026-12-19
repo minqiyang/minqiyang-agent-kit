@@ -478,7 +478,7 @@ for (job, step), v in sorted(steps.items(), key=lambda kv: -med(kv[1]))[:25]:
 - re-actors/alls-green：https://github.com/re-actors/alls-green
 - dorny/paths-filter：https://github.com/dorny/paths-filter
 - concurrency：https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency
-- setup-uv：https://github.com/astral-sh/setup-uv （v8 起无浮动标签：https://github.com/astral-sh/setup-uv/releases/tag/v8.0.0）
+- setup-uv：https://github.com/astral-sh/setup-uv （v8 起无浮动标签：https://github.com/astral-sh/setup-uv/releases/tag/v8.0.0 ）
 - uv cache：https://docs.astral.sh/uv/concepts/cache/
 - Ruff：https://docs.astral.sh/ruff/
 - ty：https://github.com/astral-sh/ty
