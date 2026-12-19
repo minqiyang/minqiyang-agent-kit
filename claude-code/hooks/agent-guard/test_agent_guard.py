@@ -12,6 +12,11 @@ import agent_guard
 class AgentGuardTests(unittest.TestCase):
     def setUp(self) -> None:
         self.cfg = dict(agent_guard.DEFAULT_GUARD_CONFIG)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("AGENT_GUARD_")}
+        env["AGENT_GUARD_POLICY"] = "/nonexistent/agent-guard-policy.json"
+        patcher = mock.patch.dict(os.environ, env, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def _eval(self, tool_name: str, tool_input: dict) -> str | None:
         return agent_guard.evaluate({"tool_name": tool_name, "tool_input": tool_input}, cfg=self.cfg)
