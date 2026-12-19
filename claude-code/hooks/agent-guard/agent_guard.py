@@ -449,6 +449,18 @@ def gh_target_owner(tokens: list[str], cwd: str | None, raw_tokens: list[str]) -
     if args and args[0] == "api":
         match = GH_API_OWNER_RE.search(gh_api_endpoint(args[1:]))
         return match.group(1) if match else None
+    if args[:2] == ["pr", "edit"]:
+        skip = False
+        for arg in args[2:]:
+            if skip:
+                skip = False
+            elif arg.startswith("-"):
+                skip = "=" not in arg
+            else:
+                match = GITHUB_OWNER_RE.match(arg.removeprefix("https://").removeprefix("http://"))
+                if match:
+                    return match.group(1)
+                break
     for i, arg in enumerate(args):
         if arg in ("-R", "--repo"):
             return repo_flag_owner(args[i + 1]) if i + 1 < len(args) else None
@@ -456,7 +468,7 @@ def gh_target_owner(tokens: list[str], cwd: str | None, raw_tokens: list[str]) -
             return repo_flag_owner(arg.split("=", 1)[1])
         if arg.startswith("-R"):
             return repo_flag_owner(arg[2:].removeprefix("="))
-        if arg.startswith("-") and not arg.startswith("--") and "R" in arg:
+        if re.match(r"-[A-Za-z]*R", arg):
             return None
     prefix = [t.lstrip("({") for t in raw_tokens[: len(raw_tokens) - len(tokens)]]
     env_repo = next((t.split("=", 1)[1] for t in reversed(prefix) if t.startswith("GH_REPO=")), None)
@@ -464,20 +476,6 @@ def gh_target_owner(tokens: list[str], cwd: str | None, raw_tokens: list[str]) -
         env_repo = os.environ.get("GH_REPO")
     if env_repo:
         return repo_flag_owner(env_repo)
-    positional: list[str] = []
-    skip = False
-    for arg in args:
-        if skip:
-            skip = False
-            continue
-        if arg.startswith("-"):
-            skip = "=" not in arg
-            continue
-        positional.append(arg)
-    for arg in positional:
-        match = GITHUB_OWNER_RE.match(arg.removeprefix("https://").removeprefix("http://"))
-        if match:
-            return match.group(1)
     return gh_default_owner(cwd)
 
 

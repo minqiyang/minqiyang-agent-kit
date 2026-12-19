@@ -324,6 +324,22 @@ class AgentGuardTests(unittest.TestCase):
                 self.assertIsNone(run(cmd, other), cmd)
             self.assertIsNone(run("gh pr create --title t --body b", os.path.join(tmp, "ownupstream")))
             self.assertIsNone(run("gh pr create --title t --body b", fork))
+            for cmd in (
+                'gh pr create --title T --body "- Fix the README link"',
+                'gh pr edit 5 --body "- Rename the PR template"',
+            ):
+                self.assertIsNone(run(cmd, fork), cmd)
+            for cmd in (
+                "GH_REPO=me/tools gh pr edit https://github.com/other/proj/pull/5 --title T",
+                "gh pr edit https://github.com/other/proj/pull/5 -R me/tools --title T",
+                "gh pr create --fill --body https://github.com/me/tools/issues/1",
+            ):
+                self.assertIsNotNone(run(cmd, other), cmd)
+            for cmd in (
+                "GH_REPO=other/proj gh pr edit https://github.com/me/tools/pull/5 --title T",
+                "gh pr edit https://github.com/me/tools/pull/5 -R other/proj --title T",
+            ):
+                self.assertIsNone(run(cmd, other), cmd)
 
     def test_public_text_gate_leaves_reads_and_label_edits_alone(self) -> None:
         for cmd in (
