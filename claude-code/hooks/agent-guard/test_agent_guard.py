@@ -148,6 +148,19 @@ class AgentGuardTests(unittest.TestCase):
             "gh api repos/o/r/issues/5/comments -f body=hi",
             "gh api -X PATCH repos/o/r/pulls/5 -f title=x",
             "cd repo && gh issue create --title t --body b",
+            "gh api repos/o/r/issues/5/comments --raw-field=body=hi",
+            "gh api repos/o/r/issues/5/comments --field=body=hi",
+            "gh api repos/o/r/issues/5/comments -fbody=hi",
+            "gh api repos/o/r/issues/5/comments -Fbody=@msg.txt",
+            "gh api --method=POST repos/o/r/issues/5/comments --raw-field=body=hi",
+            "gh api -XPOST repos/o/r/issues/5/comments --input=body.json",
+            "gh api --input=body.json repos/o/r/issues/5/comments",
+            "gh issue close 5 --comment 'Fixed, thanks!'",
+            "gh issue close 5 --comment=Fixed",
+            "gh pr close 5 -c 'Superseded'",
+            "gh pr close 5 -cSuperseded",
+            "gh issue reopen 5 --comment 'Reopening'",
+            "gh pr reopen 5 -c 'Reopening'",
         ]
         for cmd in gated:
             reason = self._eval("Bash", {"command": cmd})
@@ -264,6 +277,13 @@ class AgentGuardTests(unittest.TestCase):
             "gh api repos/o/r/issues/5/comments",
             "gh api graphql -f query='{ repository(owner:\"o\", name:\"r\"){ id } }'",
             "gh pr review 5 --approve",
+            "gh issue close 5",
+            "gh issue close 5 --reason 'not planned'",
+            "gh pr close 5 --delete-branch",
+            "gh issue reopen 5",
+            "gh pr reopen 5",
+            "gh api --method=GET repos/o/r/issues -f state=open",
+            "gh api -XGET repos/o/r/issues -fstate=open",
         ):
             self.assertIsNone(self._eval("Bash", {"command": cmd}), cmd)
 

@@ -117,6 +117,7 @@ PUBLIC_TEXT_REASON = (
 GH_TEXT_EDIT_FLAGS = ("-t", "--title", "-b", "--body", "-F", "--body-file")
 GH_TEXT_ALWAYS = {("pr", "create"), ("pr", "comment"), ("issue", "create"), ("issue", "comment")}
 GH_TEXT_WHEN_FLAGS = {("pr", "edit"), ("issue", "edit"), ("pr", "review")}
+GH_TEXT_COMMENT_SCOPES = {("issue", "close"), ("issue", "reopen"), ("pr", "close"), ("pr", "reopen")}
 GH_API_TEXT_MUTATION_RE = re.compile(
     r"\b(?:create|update|add)(?:Discussion|DiscussionComment|Comment|Issue|IssueComment"
     r"|PullRequest|PullRequestReview|PullRequestReviewComment|PullRequestReviewThreadReply)\b"
@@ -333,11 +334,23 @@ def git_work_dirs(tokens: list[str]) -> list[str]:
     return [tokens[i + 1] for i in range(1, len(tokens) - 1) if tokens[i] == "-C"]
 
 
+def split_gh_api_args(args: list[str]) -> list[str]:
+    out: list[str] = []
+    for arg in args:
+        if arg.startswith("--") and "=" in arg:
+            out.extend(arg.split("=", 1))
+        elif arg[:2] in ("-f", "-F", "-X") and len(arg) > 2:
+            out.extend((arg[:2], arg[2:].removeprefix("=")))
+        else:
+            out.append(arg)
+    return out
+
+
 def public_text_command(tokens: list[str]) -> bool:
     if len(tokens) < 2 or os.path.basename(tokens[0]) != "gh":
         return False
     if tokens[1] == "api":
-        args = tokens[2:]
+        args = split_gh_api_args(tokens[2:])
         text = " ".join(args)
         if "graphql" in args and GH_API_TEXT_MUTATION_RE.search(text):
             return True
@@ -353,6 +366,8 @@ def public_text_command(tokens: list[str]) -> bool:
         return True
     if scope in GH_TEXT_WHEN_FLAGS:
         return any(a.split("=", 1)[0] in GH_TEXT_EDIT_FLAGS for a in tokens[3:])
+    if scope in GH_TEXT_COMMENT_SCOPES:
+        return any(a.startswith("-c") or a.split("=", 1)[0] == "--comment" for a in tokens[3:])
     return False
 
 
