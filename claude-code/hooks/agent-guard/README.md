@@ -83,8 +83,10 @@ Environment overrides for explicitly authorized one-off commands:
 ## Test
 
 ```bash
-python3 -m unittest test_agent_guard.py
+python3 -m unittest test_agent_guard.py test_install.py
 ```
+
+`test_install.py` runs `install.sh` with a temporary `HOME` and is skipped when `jq` is not installed.
 
 ## Limits
 
