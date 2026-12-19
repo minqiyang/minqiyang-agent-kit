@@ -6,6 +6,7 @@ import dataclasses
 import json
 import os
 import re
+import shlex
 import sqlite3
 import sys
 import tomllib
@@ -336,7 +337,7 @@ def check_project_rule_pairs(dirs: list[str]) -> list[Finding]:
     return findings
 
 
-def _hook_commands(hooks_obj: Any, event_name: str | None = None) -> list[str]:
+def _hook_commands(hooks_obj: Any, event_name: str | None = None, all_tools_only: bool = False) -> list[str]:
     cmds: list[str] = []
     if not isinstance(hooks_obj, dict):
         return cmds
@@ -348,10 +349,24 @@ def _hook_commands(hooks_obj: Any, event_name: str | None = None) -> list[str]:
         for entry in entries:
             if not isinstance(entry, dict):
                 continue
+            if all_tools_only and entry.get("matcher") not in (None, "", "*", ".*"):
+                continue
             for hook in entry.get("hooks", []):
                 if isinstance(hook, dict) and isinstance(hook.get("command"), str):
                     cmds.append(hook["command"])
     return cmds
+
+
+def _runs_python_script(command: str, script: str) -> bool:
+    try:
+        tokens = shlex.split(command)
+    except ValueError:
+        return False
+    return (
+        bool(tokens)
+        and os.path.basename(tokens[0]).startswith("python")
+        and any(os.path.basename(tok) == script for tok in tokens[1:])
+    )
 
 
 def check_claude_settings(cfg: dict[str, Any]) -> tuple[list[Finding], list[str]]:
@@ -365,7 +380,18 @@ def check_claude_settings(cfg: dict[str, Any]) -> tuple[list[Finding], list[str]
 
     data = json.loads(path.read_text(encoding="utf-8"))
     all_hook_cmds = _hook_commands(data.get("hooks"))
-    pretool_cmds = _hook_commands(data.get("hooks"), "PreToolUse")
+    pretool_cmds = _hook_commands(data.get("hooks"), "PreToolUse", all_tools_only=True)
+
+    hooks_off = data.get("disableAllHooks") is True
+    findings.append(
+        Finding(
+            check="claude_hooks_disabled",
+            status="FAIL" if hooks_off else "PASS",
+            path=str(path),
+            message="disableAllHooks is true, so no hook runs." if hooks_off else "Hooks are not disabled.",
+            fix=f'Remove "disableAllHooks" from {path}.' if hooks_off else None,
+        )
+    )
 
     if cfg.get("require_empty_attribution"):
         attr = data.get("attribution")
@@ -419,7 +445,7 @@ def check_claude_settings(cfg: dict[str, Any]) -> tuple[list[Finding], list[str]
     )
 
     for req in cfg.get("required_pretool_hooks", []):
-        found = any(req in cmd for cmd in pretool_cmds)
+        found = any(_runs_python_script(cmd, req) for cmd in pretool_cmds)
         findings.append(
             Finding(
                 check="claude_pretool_hook",
@@ -558,9 +584,9 @@ def check_codex_config(cfg: dict[str, Any]) -> tuple[list[Finding], list[str]]:
         else:
             hdata = json.loads(hooks_path.read_text(encoding="utf-8"))
             codex_hook_cmds = _hook_commands(hdata.get("hooks"))
-            pretool_cmds = _hook_commands(hdata.get("hooks"), "PreToolUse")
+            pretool_cmds = _hook_commands(hdata.get("hooks"), "PreToolUse", all_tools_only=True)
             for req in cfg.get("required_pretool_hooks", []):
-                found = any(req in cmd for cmd in pretool_cmds)
+                found = any(_runs_python_script(cmd, req) for cmd in pretool_cmds)
                 findings.append(
                     Finding(
                         check="codex_pretool_hook",
