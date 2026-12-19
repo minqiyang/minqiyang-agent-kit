@@ -132,6 +132,41 @@ class AgentGuardTests(unittest.TestCase):
         ):
             self.assertIsNotNone(self._eval("Bash", {"command": cmd}), cmd)
 
+    def test_checks_commands_inside_shell_syntax(self) -> None:
+        trailer = "Co-Authored-By: Claude <noreply@anthropic.com>"
+        for cmd in (
+            "(cd repo && git reset --hard)",
+            "( cd repo && git reset --hard )",
+            "sleep 1 & git push --force origin main",
+            "if true; then git push -f origin main; fi",
+            "if (git reset --hard); then :; fi",
+            "while true; do git push -f; done",
+            "{ git reset --hard; }",
+            "! git reset --hard",
+            "bash -c 'git push --force origin main'",
+            "sh -lc 'git reset --hard'",
+            'zsh -c "cd repo && git push -f"',
+            "(gh issue comment 5 --body hi)",
+            "for i in 1; do gh issue comment $i --body hi; done",
+            f'(git commit -m "fix\n\n{trailer}")',
+            f'git add -A & git commit -m "fix\n\n{trailer}"',
+            f'if true; then git commit -m "fix\n\n{trailer}"; fi',
+        ):
+            self.assertIsNotNone(self._eval("Bash", {"command": cmd}), cmd)
+        for cmd in (
+            "make test 2>&1 | tee log",
+            "git push origin main 2>&1",
+            "git status &>/dev/null",
+            "git fetch >&2",
+            "sleep 1 &",
+            "cd repo && (git status)",
+            'echo "(git reset --hard)"',
+            "bash -c 'git status'",
+            "bash script.sh",
+            "git log --format='%(refname)'",
+        ):
+            self.assertIsNone(self._eval("Bash", {"command": cmd}), cmd)
+
     def test_allows_safe_git_and_gh_commands(self) -> None:
         self.assertIsNone(self._eval("Bash", {"command": "git push origin feat/clean"}))
         self.assertIsNone(self._eval("Bash", {"command": "git push --force-with-lease origin feat/clean"}))
@@ -186,6 +221,7 @@ class AgentGuardTests(unittest.TestCase):
             self.assertIn("humanize skill", reason)
         for cmd in gated:
             self.assertIsNone(self._eval("Bash", {"command": "AGENT_GUARD_PUBLIC_TEXT_OK=1 " + cmd.split("&& ")[-1]}), cmd)
+        self.assertIsNone(self._eval("Bash", {"command": "(AGENT_GUARD_PUBLIC_TEXT_OK=1 gh issue comment 5 --body hi)"}))
         with mock.patch.dict(os.environ, {"AGENT_GUARD_PUBLIC_TEXT_OK": "1"}):
             self.assertIsNone(self._eval("Bash", {"command": gated[0]}))
 
@@ -228,6 +264,8 @@ class AgentGuardTests(unittest.TestCase):
             self.assertIsNotNone(agent_guard.evaluate({"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": other}, cfg=self.cfg))
             moved = f"cd {other} && {cmd}"
             self.assertIsNotNone(agent_guard.evaluate({"tool_name": "Bash", "tool_input": {"command": moved}, "cwd": own}, cfg=self.cfg))
+            for wrapped in (f"({moved})", f"bash -c '{moved}'"):
+                self.assertIsNotNone(agent_guard.evaluate({"tool_name": "Bash", "tool_input": {"command": wrapped}, "cwd": own}, cfg=self.cfg), wrapped)
             back = f"cd {own} && {cmd}"
             self.assertIsNone(agent_guard.evaluate({"tool_name": "Bash", "tool_input": {"command": back}, "cwd": other}, cfg=self.cfg))
             self.assertIsNotNone(agent_guard.evaluate({"tool_name": "Bash", "tool_input": {"command": f"cd $X && {cmd}"}, "cwd": own}, cfg=self.cfg))
@@ -270,6 +308,7 @@ class AgentGuardTests(unittest.TestCase):
                 "gh pr create -dR upstream/proj --title T --body B",
                 "GH_REPO=upstream/proj gh pr create --title T --body B",
                 "env GH_REPO=upstream/proj gh pr create --title T --body B",
+                "(GH_REPO=upstream/proj gh pr create --title T --body B)",
             ):
                 self.assertIsNotNone(run(cmd, fork), cmd)
             with mock.patch.dict(os.environ, {"GH_REPO": "upstream/proj"}):

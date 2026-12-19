@@ -57,6 +57,8 @@ ATTRIBUTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 
 ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+SHELL_KEYWORDS = {"if", "then", "elif", "else", "do", "while", "until", "!", "{", "("}
+SHELLS = {"sh", "bash", "zsh", "dash"}
 
 GIT_VALUE_FLAGS = {
     "-C",
@@ -217,7 +219,8 @@ def split_shell_segments(command: str) -> list[str]:
                 buf = []
                 i += 2
                 continue
-            if ch in (";", "|", "\n"):
+            background = ch == "&" and command[i + 1 : i + 2] != ">" and buf[-1:] not in (["<"], [">"])
+            if ch in (";", "|", "\n") or background:
                 seg = "".join(buf).strip()
                 if seg:
                     segments.append(seg)
@@ -237,13 +240,19 @@ def tokenize_segment(segment: str) -> list[str]:
         tokens = shlex.split(segment, posix=True)
     except ValueError:
         tokens = segment.split()
-    return tokens
+    return [stripped for tok in tokens if (stripped := tok.rstrip(")}")) or not tok]
 
 
 def strip_command_wrappers(tokens: list[str]) -> list[str]:
     i = 0
     while i < len(tokens):
         tok = tokens[i]
+        if tok in SHELL_KEYWORDS:
+            i += 1
+            continue
+        if tok.startswith(("(", "{")):
+            tokens = tokens[:i] + [tok.lstrip("({")] + tokens[i + 1 :]
+            continue
         if ENV_ASSIGN_RE.match(tok):
             i += 1
             continue
@@ -381,7 +390,7 @@ def public_text_command(tokens: list[str]) -> bool:
 def public_text_approved(raw_tokens: list[str]) -> bool:
     if os.environ.get(PUBLIC_TEXT_OK_VAR) == "1":
         return True
-    return f"{PUBLIC_TEXT_OK_VAR}=1" in raw_tokens
+    return f"{PUBLIC_TEXT_OK_VAR}=1" in [t.lstrip("({") for t in raw_tokens]
 
 
 GITHUB_OWNER_RE = re.compile(r"github\.com[:/]([A-Za-z0-9-]+)/[A-Za-z0-9._-]+", re.IGNORECASE)
@@ -446,7 +455,7 @@ def gh_target_owner(tokens: list[str], cwd: str | None, raw_tokens: list[str]) -
             return repo_flag_owner(arg[2:].removeprefix("="))
         if arg.startswith("-") and not arg.startswith("--") and "R" in arg:
             return None
-    prefix = raw_tokens[: len(raw_tokens) - len(tokens)]
+    prefix = [t.lstrip("({") for t in raw_tokens[: len(raw_tokens) - len(tokens)]]
     env_repo = next((t.split("=", 1)[1] for t in reversed(prefix) if t.startswith("GH_REPO=")), None)
     if env_repo is None:
         env_repo = os.environ.get("GH_REPO")
@@ -553,6 +562,17 @@ def check_shell_segment(
         return None
     exe = os.path.basename(tokens[0])
     base_dirs = [d for d in (cwd, os.getcwd()) if d]
+
+    if exe in SHELLS:
+        for i, arg in enumerate(tokens[1:-1], 1):
+            if arg.startswith("-") and not arg.startswith("--") and "c" in arg:
+                inner = tokens[i + 1]
+                inner_cwd = segment_cwd(full_command, segment, cwd)
+                for seg in split_shell_segments(inner):
+                    reason = check_shell_segment(seg, inner, cfg, inner_cwd)
+                    if reason:
+                        return reason
+                break
 
     if exe == "git":
         sub, args = git_subcommand(tokens)
