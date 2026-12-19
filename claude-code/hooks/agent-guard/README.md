@@ -12,7 +12,7 @@ A `PreToolUse` hook for Claude Code, Codex, and Antigravity that blocks recurrin
 - **Ardia only**: blocks shell commands that launch another browser directly, either its binary (for example headless Microsoft Edge or Google Chrome screenshots) or `open -a`/`open -b` with that browser. The denial points the agent to `ardia browse open file://…` and `ardia browse screenshot`. Plain `open <url>`, Ardia itself, and Playwright or Puppeteer test browsers stay allowed.
 - **Public GitHub text**: blocks `gh pr create`, `gh pr comment`, `gh issue create`, `gh issue comment`, `gh pr edit`, `gh issue edit`, and `gh pr review` when they carry a title or body, `gh issue close`, `gh issue reopen`, `gh pr close`, and `gh pr reopen` when they carry a comment, `gh api` calls that write to issues, pull requests, or discussions, and MCP tools that post that text. The denial says that the user must approve the exact text, and that a long post goes through the `humanize` skill (the local Cadence model) unless a project rule names another writer. In repositories whose GitHub owner is listed in `own_github_owners` in the policy file, opening or editing a pull request (`gh pr create`, `gh pr edit`, `gh api` on `repos/<owner>/<repo>/pulls[/<n>]`, and MCP pull request create or update tools) needs no approval; comments, reviews, replies, and issues there stay gated. The hook finds the owner from `-R` or `--repo` in any position, the `GH_REPO` variable, a GitHub URL argument, the `gh api` endpoint, the default repository that `gh repo set-default` stores, or the `origin` remote of the working directory (following any `cd` earlier in the command); when it cannot tell, the gate applies. To post after the approval, rerun the `gh` command with the prefix `AGENT_GUARD_PUBLIC_TEXT_OK=1`. MCP tools cannot carry the prefix, so post with the `gh` CLI. Reads, label edits, `--help`, `--web` (the user writes the text in the browser), and `gh pr create --dry-run` stay allowed.
 
-On input that the hook does not recognize, it exits `0` with no output so it does not break a session.
+On input that the hook does not recognize, it exits `0` with no output so it does not break a session. If a check fails with an error, the hook prints one line to stderr, exits `0`, and the call goes ahead.
 
 ## Why
 
@@ -68,6 +68,8 @@ All settings are optional. Place a JSON file at `~/.config/agent-guard/policy.js
   }
 }
 ```
+
+A value of the wrong type (for example a string where the example has a list of strings) is ignored, and the default applies.
 
 Environment overrides for explicitly authorized one-off commands:
 

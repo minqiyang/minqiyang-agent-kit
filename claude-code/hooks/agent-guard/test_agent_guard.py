@@ -456,6 +456,44 @@ class AgentGuardTests(unittest.TestCase):
         self.assertEqual(agent_guard.main(["agent_guard.py"], io.StringIO("not-json")), 0)
         self.assertEqual(agent_guard.main(["agent_guard.py"], io.StringIO("{}")), 0)
 
+    def test_policy_values_of_the_wrong_type_keep_defaults(self) -> None:
+        opus = {"tool_name": "Agent", "tool_input": {"model": "claude-opus-5-5"}}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "policy.json")
+            for guard, blocked in (
+                ({"banned_models": "sonnet", "own_github_owners": "me", "block_publish": "no", "codex_required_service_tier": 1}, False),
+                ({"banned_models": [1, "opus"]}, False),
+                ({"banned_models": ["opus"]}, True),
+            ):
+                with open(path, "w", encoding="utf-8") as fh:
+                    json.dump({"guard": guard}, fh)
+                with mock.patch.dict(os.environ, {"AGENT_GUARD_POLICY": path}):
+                    cfg = agent_guard.load_guard_config()
+                    self.assertEqual(agent_guard.evaluate(opus) is not None, blocked, guard)
+                if not blocked:
+                    self.assertEqual(cfg, agent_guard.DEFAULT_GUARD_CONFIG, guard)
+
+    def test_bad_paths_do_not_turn_other_checks_off(self) -> None:
+        cmd = "git commit -F 'a\x00b' -m \"fix\n\nCo-Authored-By: Claude <noreply@anthropic.com>\""
+        buf = io.StringIO()
+        with mock.patch("sys.stdout", buf):
+            rc = agent_guard.main(["agent_guard.py"], io.StringIO(json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}})))
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(buf.getvalue())["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.cfg["own_github_owners"] = ["me"]
+        self.assertIsNotNone(self._eval("Bash", {"command": "cd 'a\x00b' && gh pr create --title t --body b"}))
+
+    def test_main_exits_zero_when_a_check_crashes(self) -> None:
+        payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": "git status"}})
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(agent_guard, "evaluate", side_effect=RuntimeError("boom")), \
+                mock.patch("sys.stdout", out), mock.patch("sys.stderr", err):
+            rc = agent_guard.main(["agent_guard.py"], io.StringIO(payload))
+        self.assertEqual(rc, 0)
+        self.assertEqual(out.getvalue(), "")
+        self.assertEqual(len(err.getvalue().splitlines()), 1)
+        self.assertIn("boom", err.getvalue())
+
     def test_main_outputs_json_deny_and_exit2_mode(self) -> None:
         payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": "git reset --hard"}})
         buf = io.StringIO()

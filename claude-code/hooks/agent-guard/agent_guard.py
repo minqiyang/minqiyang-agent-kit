@@ -173,9 +173,12 @@ def load_guard_config() -> dict[str, Any]:
             raw = json.load(fh)
         if isinstance(raw, dict):
             section = raw.get("guard") if isinstance(raw.get("guard"), dict) else raw
-            for key in DEFAULT_GUARD_CONFIG:
-                if key in section:
-                    cfg[key] = section[key]
+            for key, default in DEFAULT_GUARD_CONFIG.items():
+                value = section.get(key)
+                if isinstance(value, type(default)) and (
+                    not isinstance(value, list) or all(isinstance(v, str) for v in value)
+                ):
+                    cfg[key] = value
     except (OSError, ValueError):
         pass
     return cfg
@@ -335,7 +338,7 @@ def read_message_files(paths: list[str], base_dirs: list[str]) -> str:
                 with open(candidate, encoding="utf-8", errors="replace") as fh:
                     chunks.append(fh.read())
                 break
-            except OSError:
+            except (OSError, ValueError):
                 continue
     return "\n".join(chunks)
 
@@ -417,7 +420,7 @@ def git_origin_owner(cwd: str | None, remote: str = "origin") -> str | None:
             ["git", "-C", cwd, "remote", "get-url", remote],
             capture_output=True, text=True, timeout=2, check=False,
         ).stdout.strip()
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, subprocess.SubprocessError, ValueError):
         return None
     match = GITHUB_OWNER_RE.search(url)
     return match.group(1) if match else None
@@ -431,7 +434,7 @@ def gh_default_owner(cwd: str | None) -> str | None:
             ["git", "-C", cwd, "config", "--get-regexp", r"^remote\..*\.gh-resolved$"],
             capture_output=True, text=True, timeout=2, check=False,
         ).stdout.splitlines()
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, subprocess.SubprocessError, ValueError):
         return None
     if not lines:
         return git_origin_owner(cwd)
@@ -926,7 +929,11 @@ def main(argv: list[str] | None = None, stdin: Any = None) -> int:
         if reason:
             print(json.dumps({"decision": "deny", "reason": reason}, ensure_ascii=False))
         return 0
-    reason = evaluate(payload)
+    try:
+        reason = evaluate(payload)
+    except Exception as exc:
+        print(f"agent-guard: check failed, call allowed: {exc!r}", file=sys.stderr)
+        return 0
     if not reason:
         return 0
     if use_exit2:
