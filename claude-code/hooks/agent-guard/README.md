@@ -69,12 +69,12 @@ All settings are optional. Place a JSON file at `~/.config/agent-guard/policy.js
 }
 ```
 
-Environment overrides for explicitly authorized one-off commands:
+Environment overrides. The hook reads them from its own environment, so set them before you start the agent. Except for `AGENT_GUARD_PUBLIC_TEXT_OK`, a prefix on the agent's command has no effect: after you approve a blocked command, run it yourself.
 
 - `AGENT_GUARD_DISABLE=1`: turns all checks off for the process.
-- `AGENT_GUARD_ALLOW_FORCE=1`: permits `git push --force` and `git reset --hard` for that command.
-- `AGENT_GUARD_ALLOW_PUBLISH=1`: permits package publish commands for that command.
-- `AGENT_GUARD_ALLOW_BROWSER=1`: permits launching a non-Ardia browser for that command.
+- `AGENT_GUARD_ALLOW_FORCE=1`: permits force pushes and `git reset --hard`.
+- `AGENT_GUARD_ALLOW_PUBLISH=1`: permits package publish commands.
+- `AGENT_GUARD_ALLOW_BROWSER=1`: permits launching a non-Ardia browser.
 - `AGENT_GUARD_PUBLIC_TEXT_OK=1`: permits a `gh` command that posts public GitHub text. Set it in the environment or as a prefix on the command.
 - `--exit-code-2`: prints the denial reason to stderr and exits `2` instead of printing Claude Code JSON output. Antigravity events ignore this flag.
 
@@ -88,5 +88,5 @@ python3 -m unittest test_agent_guard.py
 
 - The hook inspects only tool inputs that the harness passes to `PreToolUse`. It cannot inspect commits created outside the agent or prompts edited inside a web UI.
 - The hook does not scan file writes (`Write`, `Edit`, `write_file`), because a rules file that names the banned strings would be blocked. It reads a message file only if the file exists when the command starts, resolved against the event's working directory and any `git -C` path; it does not follow a `cd` earlier in the same command.
-- `git push --force-with-lease` is allowed by default; only `--force`, `-f`, and `--mirror` are blocked.
+- `git push --force-with-lease` is allowed by default; `--force`, `-f` (also inside combined flags such as `-fu`), `--mirror`, and `+refspec` are blocked.
 - Shell splitting covers standard POSIX quoting (`&&`, `||`, `;`, `|`, and newlines). Complex nested shell evaluations (such as `eval` or base64-decoded commands) are not parsed.

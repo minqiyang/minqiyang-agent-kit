@@ -113,6 +113,10 @@ class AgentGuardTests(unittest.TestCase):
     def test_blocks_force_push_hard_reset_admin_merge_and_publish(self) -> None:
         self.assertIsNotNone(self._eval("Bash", {"command": "git push --force origin main"}))
         self.assertIsNotNone(self._eval("Bash", {"command": "git -C /repo push -f"}))
+        self.assertIsNotNone(self._eval("Bash", {"command": "git push -fu origin feat"}))
+        self.assertIsNotNone(self._eval("Bash", {"command": "git push -uf origin feat"}))
+        self.assertIsNotNone(self._eval("Bash", {"command": "git push origin +feat"}))
+        self.assertIsNotNone(self._eval("Bash", {"command": "git push -o ci.skip origin +HEAD:main"}))
         self.assertIsNotNone(self._eval("Bash", {"command": "git status && git reset --hard HEAD~1"}))
         self.assertIsNotNone(self._eval("Bash", {"command": "gh pr merge 42 --squash --admin"}))
         self.assertIsNotNone(self._eval("Bash", {"command": "npm publish"}))
@@ -121,8 +125,20 @@ class AgentGuardTests(unittest.TestCase):
     def test_allows_safe_git_and_gh_commands(self) -> None:
         self.assertIsNone(self._eval("Bash", {"command": "git push origin feat/clean"}))
         self.assertIsNone(self._eval("Bash", {"command": "git push --force-with-lease origin feat/clean"}))
+        self.assertIsNone(self._eval("Bash", {"command": "git push -u origin feat/clean"}))
+        self.assertIsNone(self._eval("Bash", {"command": "git push -o +ref origin feat/clean"}))
+        self.assertIsNone(self._eval("Bash", {"command": "git push -ofast origin feat/clean"}))
         self.assertIsNone(self._eval("Bash", {"command": "gh pr merge 42 --squash --auto"}))
         self.assertIsNone(self._eval("Bash", {"command": "git reset --soft HEAD~1"}))
+
+    def test_command_prefix_does_not_lift_a_block(self) -> None:
+        for command in (
+            "AGENT_GUARD_ALLOW_FORCE=1 git push --force origin feat",
+            "AGENT_GUARD_ALLOW_FORCE=1 git reset --hard",
+            "AGENT_GUARD_ALLOW_PUBLISH=1 npm publish",
+        ):
+            reason = self._eval("Bash", {"command": command})
+            self.assertIn("An agent cannot lift this block", reason or "")
 
     def test_allow_override_env_for_force_and_publish(self) -> None:
         with mock.patch.dict(os.environ, {"AGENT_GUARD_ALLOW_FORCE": "1"}):

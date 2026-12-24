@@ -24,6 +24,9 @@ DEFAULT_GUARD_CONFIG: dict[str, Any] = {
     "codex_required_service_tier": "default",
 }
 
+USER_RUNS_IT = "An agent cannot lift this block. After the user approves, give the user the exact command to run."
+PUSH_VALUE_FLAGS = {"--push-option", "--repo", "--receive-pack", "--exec"}
+
 SHELL_TOOLS = {"bash", "exec_command", "shell_command", "shell", "run_command"}
 
 ATTRIBUTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -477,6 +480,26 @@ def segment_cwd(full_command: str, segment: str, cwd: str | None) -> str | None:
     return current
 
 
+def force_push_arg(args: list[str]) -> str | None:
+    skip_value = False
+    for arg in args:
+        if skip_value:
+            skip_value = False
+            continue
+        if arg in PUSH_VALUE_FLAGS:
+            skip_value = True
+        elif arg in ("--force", "--mirror"):
+            return arg
+        elif re.match(r"-[A-Za-z46]", arg):
+            flags = arg[1:].split("o", 1)
+            if "f" in flags[0]:
+                return arg
+            skip_value = len(flags) == 2 and not flags[1]
+        elif arg.startswith("+"):
+            return arg
+    return None
+
+
 def check_shell_segment(
     segment: str,
     full_command: str,
@@ -503,19 +526,19 @@ def check_shell_segment(
                 )
         if sub == "push" and cfg.get("block_destructive_git"):
             if os.environ.get("AGENT_GUARD_ALLOW_FORCE") != "1":
-                for arg in args:
-                    if arg in ("-f", "--force", "--mirror"):
-                        return (
-                            f"agent-guard: blocked `git push {arg}`. "
-                            "Ask the user for explicit authorization before force-pushing "
-                            "(or set AGENT_GUARD_ALLOW_FORCE=1 after approval)."
-                        )
+                arg = force_push_arg(args)
+                if arg:
+                    return (
+                        f"agent-guard: blocked `git push {arg}`. "
+                        f"Ask the user before force-pushing. {USER_RUNS_IT}"
+                    )
         if sub == "reset" and cfg.get("block_destructive_git"):
             if os.environ.get("AGENT_GUARD_ALLOW_FORCE") != "1":
                 if "--hard" in args:
                     return (
                         "agent-guard: blocked `git reset --hard`. "
-                        "Inspect `git status` and ask the user before discarding work."
+                        "Inspect `git status` and ask the user before discarding work. "
+                        f"{USER_RUNS_IT}"
                     )
 
     if exe == "gh" and len(tokens) >= 3:
@@ -551,8 +574,7 @@ def check_shell_segment(
             if pair in PUBLISH_COMMANDS:
                 return (
                     f"agent-guard: blocked `{exe} {tokens[1]}`. "
-                    "Ask the user for explicit authorization before publishing packages "
-                    "(or set AGENT_GUARD_ALLOW_PUBLISH=1 after approval)."
+                    f"Ask the user before publishing packages. {USER_RUNS_IT}"
                 )
 
     if exe in ("claude", "codex"):
@@ -568,7 +590,7 @@ def check_shell_segment(
                 "render or screenshot local HTML with `ardia browse open file:///abs/page.html`, "
                 "`ardia browse screenshot <out.png>`, then `ardia browse close`; open links with "
                 "plain `open <url>` (Ardia is the default browser). If the user explicitly asked "
-                "for this browser, set AGENT_GUARD_ALLOW_BROWSER=1."
+                f"for this browser: {USER_RUNS_IT}"
             )
 
     return None

@@ -22,5 +22,4 @@ ln -s "$PWD/claude-code/skills/correct" ~/.claude/skills/correct
 ## Limits
 
 - `disable-model-invocation: true` is set in [SKILL.md](SKILL.md), so the skill runs only when invoked directly (for example `/correct`).
-- It refers to the [ci-speedup](../ci-speedup/README.md) skill before editing workflow files.
 - It commits changes only when you ask.
