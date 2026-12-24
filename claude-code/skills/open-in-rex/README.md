@@ -13,7 +13,7 @@ To resume a session in a terminal, you need two things: the session ID and the f
 - macOS. The Claude desktop app store path is under `~/Library/Application Support`, and the skill opens Rex with `open -a`.
 - Python 3.8 or later. `cresume.py` is one file and uses only the standard library.
 - The CLI for each harness you resume: `claude`, `codex`, or `agy`, on `PATH`.
-- For the skill: [Rex](https://www.superlogical.com/rex) (the app is named "Rex Beta") with the `rex` CLI, and `jq`.
+- For the skill: [Rex](https://www.superlogical.com/rex) with the `rex` CLI, and `jq`.
 
 ## Install
 
@@ -39,7 +39,7 @@ The skill follows `SKILL.md`:
 
 1. If you name a session, it runs `cresume "<title>" --print` to find it. If more than one session matches, the agent shows the list and asks which one. If you name no session, `cresume` uses the current one.
 2. It opens the tab with `rex run -s <rex-session> --label "<title>" -- cresume [--agent <harness>] <session-id>`. If Rex has more than one session, the agent asks which one to use. If Rex has no session, the skill runs `rex new --json -- cresume ...`.
-3. It runs `open -a "Rex Beta"` and selects that Rex session in the app.
+3. It runs `open -a Rex` and selects that Rex session in the app.
 
 ### From the terminal
 
