@@ -14,7 +14,7 @@
 
 Rules for everything in this repository:
 
-- English only.
+- English only, except reference files that the tool README marks as another language.
 - No secrets, tokens, account identifiers, email addresses, or personal paths. Read them from the environment or
   from files outside the repository at run time.
 - State limits plainly. A tool that checks only part of what its name suggests says so in its README and its output.

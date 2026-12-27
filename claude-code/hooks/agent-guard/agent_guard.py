@@ -19,8 +19,8 @@ DEFAULT_GUARD_CONFIG: dict[str, Any] = {
     "block_direct_browser": True,
     "gate_public_text": True,
     "own_github_owners": [],
-    "banned_models": ["sonnet"],
-    "banned_efforts": ["low", "max"],
+    "banned_models": [],
+    "banned_efforts": [],
     "codex_required_service_tier": "default",
 }
 
@@ -60,6 +60,13 @@ ATTRIBUTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 
 ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+SHELL_KEYWORDS = {"if", "then", "elif", "else", "do", "while", "until", "!", "{", "("}
+SHELLS = {"sh", "bash", "zsh", "dash"}
+SEARCH_COMMANDS = {"grep", "egrep", "fgrep", "rg"}
+HEREDOC_RE = re.compile(r"(?<!<)<<(-?)\s*(['\"]?)([A-Za-z_]\w*)\2")
+SCRIPT_RUN_RE = re.compile(
+    r"(?:^|[\s;&|(/])(?:(?:ba|z|da)?sh|source|chmod|ssh|eval|xargs)(?=[\s<;|&)]|$)|(?:^|[\s;&|(])\.(?:/|\s)"
+)
 
 GIT_VALUE_FLAGS = {
     "-C",
@@ -120,6 +127,8 @@ PUBLIC_TEXT_REASON = (
 GH_TEXT_EDIT_FLAGS = ("-t", "--title", "-b", "--body", "-F", "--body-file")
 GH_TEXT_ALWAYS = {("pr", "create"), ("pr", "comment"), ("issue", "create"), ("issue", "comment")}
 GH_TEXT_WHEN_FLAGS = {("pr", "edit"), ("issue", "edit"), ("pr", "review")}
+GH_TEXT_COMMENT_SCOPES = {("issue", "close"), ("issue", "reopen"), ("pr", "close"), ("pr", "reopen")}
+GH_TEXT_NO_POST_FLAGS = ("-h", "--help", "-w", "--web")
 GH_API_TEXT_MUTATION_RE = re.compile(
     r"\b(?:create|update|add)(?:Discussion|DiscussionComment|Comment|Issue|IssueComment"
     r"|PullRequest|PullRequestReview|PullRequestReviewComment|PullRequestReviewThreadReply)\b"
@@ -172,12 +181,33 @@ def load_guard_config() -> dict[str, Any]:
             raw = json.load(fh)
         if isinstance(raw, dict):
             section = raw.get("guard") if isinstance(raw.get("guard"), dict) else raw
-            for key in DEFAULT_GUARD_CONFIG:
-                if key in section:
-                    cfg[key] = section[key]
+            for key, default in DEFAULT_GUARD_CONFIG.items():
+                value = section.get(key)
+                if isinstance(value, type(default)) and (
+                    not isinstance(value, list) or all(isinstance(v, str) for v in value)
+                ):
+                    cfg[key] = value
     except (OSError, ValueError):
         pass
     return cfg
+
+
+def split_heredocs(command: str) -> tuple[str, list[str]]:
+    lines = command.split("\n")
+    bare: list[str] = []
+    bodies: list[str] = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        bare.append(line)
+        i += 1
+        for dash, _, word in HEREDOC_RE.findall(line):
+            end = next((j for j in range(i, len(lines)) if (lines[j].lstrip("\t") if dash else lines[j]) == word), None)
+            if end is None:
+                break
+            bodies.append("\n".join(lines[i:end]))
+            i = end + 1
+    return "\n".join(bare), bodies
 
 
 def split_shell_segments(command: str) -> list[str]:
@@ -218,7 +248,8 @@ def split_shell_segments(command: str) -> list[str]:
                 buf = []
                 i += 2
                 continue
-            if ch in (";", "|", "\n"):
+            background = ch == "&" and command[i + 1 : i + 2] != ">" and buf[-1:] not in (["<"], [">"])
+            if ch in (";", "|", "\n") or background:
                 seg = "".join(buf).strip()
                 if seg:
                     segments.append(seg)
@@ -238,13 +269,19 @@ def tokenize_segment(segment: str) -> list[str]:
         tokens = shlex.split(segment, posix=True)
     except ValueError:
         tokens = segment.split()
-    return tokens
+    return [stripped for tok in tokens if (stripped := tok.rstrip(")}")) or not tok]
 
 
 def strip_command_wrappers(tokens: list[str]) -> list[str]:
     i = 0
     while i < len(tokens):
         tok = tokens[i]
+        if tok in SHELL_KEYWORDS:
+            i += 1
+            continue
+        if tok.startswith(("(", "{")):
+            tokens = tokens[:i] + [tok.lstrip("({")] + tokens[i + 1 :]
+            continue
         if ENV_ASSIGN_RE.match(tok):
             i += 1
             continue
@@ -275,6 +312,16 @@ def find_attribution(text: str) -> str | None:
             snippet = m.group(0).strip().replace("\n", " ")[:80]
             return f"{label} ({snippet!r})"
     return None
+
+
+def attribution_text(command: str) -> str:
+    bare, bodies = split_heredocs(command)
+    kept = []
+    for segment in split_shell_segments(bare):
+        tokens = strip_command_wrappers(tokenize_segment(segment))
+        if not tokens or os.path.basename(tokens[0]) not in SEARCH_COMMANDS:
+            kept.append(segment)
+    return "\n".join(kept + bodies)
 
 
 def git_subcommand(tokens: list[str]) -> tuple[str | None, list[str]]:
@@ -327,7 +374,7 @@ def read_message_files(paths: list[str], base_dirs: list[str]) -> str:
                 with open(candidate, encoding="utf-8", errors="replace") as fh:
                     chunks.append(fh.read())
                 break
-            except OSError:
+            except (OSError, ValueError):
                 continue
     return "\n".join(chunks)
 
@@ -336,11 +383,28 @@ def git_work_dirs(tokens: list[str]) -> list[str]:
     return [tokens[i + 1] for i in range(1, len(tokens) - 1) if tokens[i] == "-C"]
 
 
+def split_gh_api_args(args: list[str]) -> list[str]:
+    out: list[str] = []
+    for arg in args:
+        if arg.startswith("--") and "=" in arg:
+            out.extend(arg.split("=", 1))
+        elif arg[:2] in ("-f", "-F", "-X") and len(arg) > 2:
+            out.extend((arg[:2], arg[2:].removeprefix("=")))
+        else:
+            out.append(arg)
+    return out
+
+
+def true_bool_flag(arg: str, flags: tuple[str, ...]) -> bool:
+    name, eq, value = arg.partition("=")
+    return name in flags and (not eq or value.lower() in ("true", "1", "t"))
+
+
 def public_text_command(tokens: list[str]) -> bool:
     if len(tokens) < 2 or os.path.basename(tokens[0]) != "gh":
         return False
     if tokens[1] == "api":
-        args = tokens[2:]
+        args = split_gh_api_args(tokens[2:])
         text = " ".join(args)
         if "graphql" in args and GH_API_TEXT_MUTATION_RE.search(text):
             return True
@@ -353,16 +417,19 @@ def public_text_command(tokens: list[str]) -> bool:
         return False
     scope = (tokens[1], tokens[2])
     if scope in GH_TEXT_ALWAYS:
-        return True
+        no_post = GH_TEXT_NO_POST_FLAGS + (("--dry-run",) if scope == ("pr", "create") else ())
+        return not any(true_bool_flag(a, no_post) for a in tokens[3:])
     if scope in GH_TEXT_WHEN_FLAGS:
         return any(a.split("=", 1)[0] in GH_TEXT_EDIT_FLAGS for a in tokens[3:])
+    if scope in GH_TEXT_COMMENT_SCOPES:
+        return any(re.match(r"-[a-z]*c", a) or a.split("=", 1)[0] == "--comment" for a in tokens[3:])
     return False
 
 
 def public_text_approved(raw_tokens: list[str]) -> bool:
     if os.environ.get(PUBLIC_TEXT_OK_VAR) == "1":
         return True
-    return f"{PUBLIC_TEXT_OK_VAR}=1" in raw_tokens
+    return f"{PUBLIC_TEXT_OK_VAR}=1" in [t.lstrip("({") for t in raw_tokens]
 
 
 GITHUB_OWNER_RE = re.compile(r"github\.com[:/]([A-Za-z0-9-]+)/[A-Za-z0-9._-]+", re.IGNORECASE)
@@ -381,44 +448,71 @@ def repo_flag_owner(value: str) -> str | None:
     return None
 
 
-def git_origin_owner(cwd: str | None) -> str | None:
+def git_origin_owner(cwd: str | None, remote: str = "origin") -> str | None:
     if not cwd:
         return None
     try:
         url = subprocess.run(
-            ["git", "-C", cwd, "remote", "get-url", "origin"],
+            ["git", "-C", cwd, "remote", "get-url", remote],
             capture_output=True, text=True, timeout=2, check=False,
         ).stdout.strip()
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, subprocess.SubprocessError, ValueError):
         return None
     match = GITHUB_OWNER_RE.search(url)
     return match.group(1) if match else None
 
 
-def gh_target_owner(tokens: list[str], cwd: str | None) -> str | None:
+def gh_default_owner(cwd: str | None) -> str | None:
+    if not cwd:
+        return None
+    try:
+        lines = subprocess.run(
+            ["git", "-C", cwd, "config", "--get-regexp", r"^remote\..*\.gh-resolved$"],
+            capture_output=True, text=True, timeout=2, check=False,
+        ).stdout.splitlines()
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    if not lines:
+        return git_origin_owner(cwd)
+    key, _, value = lines[0].partition(" ")
+    if value.strip() == "base":
+        return git_origin_owner(cwd, key[len("remote.") : -len(".gh-resolved")])
+    return repo_flag_owner(value.strip())
+
+
+def gh_target_owner(tokens: list[str], cwd: str | None, raw_tokens: list[str]) -> str | None:
     args = tokens[1:]
     if args and args[0] == "api":
         match = GH_API_OWNER_RE.search(gh_api_endpoint(args[1:]))
         return match.group(1) if match else None
-    positional: list[str] = []
-    skip = False
+    if args[:2] == ["pr", "edit"]:
+        skip = False
+        for arg in args[2:]:
+            if skip:
+                skip = False
+            elif arg.startswith("-"):
+                skip = "=" not in arg
+            else:
+                match = GITHUB_OWNER_RE.match(arg.removeprefix("https://").removeprefix("http://"))
+                if match:
+                    return match.group(1)
+                break
     for i, arg in enumerate(args):
-        if skip:
-            skip = False
-            continue
         if arg in ("-R", "--repo"):
             return repo_flag_owner(args[i + 1]) if i + 1 < len(args) else None
         if arg.startswith("--repo="):
             return repo_flag_owner(arg.split("=", 1)[1])
-        if arg.startswith("-"):
-            skip = "=" not in arg
-            continue
-        positional.append(arg)
-    for arg in positional:
-        match = GITHUB_OWNER_RE.match(arg.removeprefix("https://").removeprefix("http://"))
-        if match:
-            return match.group(1)
-    return git_origin_owner(cwd)
+        if arg.startswith("-R"):
+            return repo_flag_owner(arg[2:].removeprefix("="))
+        if re.match(r"-[A-Za-z]*R", arg):
+            return None
+    prefix = [t.lstrip("({") for t in raw_tokens[: len(raw_tokens) - len(tokens)]]
+    env_repo = next((t.split("=", 1)[1] for t in reversed(prefix) if t.startswith("GH_REPO=")), None)
+    if env_repo is None:
+        env_repo = os.environ.get("GH_REPO")
+    if env_repo:
+        return repo_flag_owner(env_repo)
+    return gh_default_owner(cwd)
 
 
 GH_API_PR_PATH_RE = re.compile(r"(?:^|/)repos/[^/\s]+/[^/\s]+/pulls(?:/\d+)?$")
@@ -505,7 +599,9 @@ def check_shell_segment(
     full_command: str,
     cfg: dict[str, Any],
     cwd: str | None = None,
+    message_text: str | None = None,
 ) -> str | None:
+    message_text = full_command if message_text is None else message_text
     raw_tokens = tokenize_segment(segment)
     tokens = strip_command_wrappers(raw_tokens)
     if not tokens:
@@ -513,12 +609,20 @@ def check_shell_segment(
     exe = os.path.basename(tokens[0])
     base_dirs = [d for d in (cwd, os.getcwd()) if d]
 
+    if exe in SHELLS:
+        for i, arg in enumerate(tokens[1:-1], 1):
+            if arg.startswith("-") and not arg.startswith("--") and "c" in arg:
+                reason = check_command(tokens[i + 1], cfg, segment_cwd(full_command, segment, cwd))
+                if reason:
+                    return reason
+                break
+
     if exe == "git":
         sub, args = git_subcommand(tokens)
         if sub in ("commit", "tag") and cfg.get("block_ai_attribution"):
             files = message_file_paths(args, GIT_MESSAGE_FILE_FLAGS)
             dirs = [os.path.join(b, d) for d in git_work_dirs(tokens) for b in base_dirs]
-            hit = find_attribution(full_command + "\n" + read_message_files(files, dirs + base_dirs))
+            hit = find_attribution(message_text + "\n" + read_message_files(files, dirs + base_dirs))
             if hit:
                 return (
                     f"agent-guard: blocked AI attribution in `git {sub}`: {hit}. "
@@ -546,14 +650,14 @@ def check_shell_segment(
         args = tokens[3:]
         if scope == ("pr", "merge") and cfg.get("block_merge_bypass"):
             for arg in args:
-                if arg in ("--admin", "--bypass-checks"):
+                if arg in ("--admin", "--bypass-checks") or arg.lower() in ("--admin=true", "--admin=1", "--admin=t"):
                     return (
                         f"agent-guard: blocked `gh pr merge {arg}`. "
                         "Never bypass required checks or branch protection."
                     )
         if scope in GH_TEXT_SCOPES and cfg.get("block_ai_attribution"):
             files = message_file_paths(args, GH_MESSAGE_FILE_FLAGS)
-            hit = find_attribution(full_command + "\n" + read_message_files(files, base_dirs))
+            hit = find_attribution(message_text + "\n" + read_message_files(files, base_dirs))
             if hit:
                 return (
                     f"agent-guard: blocked AI attribution in `gh {scope[0]} {scope[1]}`: {hit}. "
@@ -563,7 +667,7 @@ def check_shell_segment(
     if cfg.get("gate_public_text") and public_text_command(tokens):
         if not public_text_approved(raw_tokens):
             own = own_pr_text_command(tokens) and is_own_owner(
-                gh_target_owner(tokens, segment_cwd(full_command, segment, cwd)), cfg
+                gh_target_owner(tokens, segment_cwd(full_command, segment, cwd), raw_tokens), cfg
             )
             if not own:
                 return PUBLIC_TEXT_REASON
@@ -593,6 +697,17 @@ def check_shell_segment(
                 f"for this browser: {USER_RUNS_IT}"
             )
 
+    return None
+
+
+def check_command(command: str, cfg: dict[str, Any], cwd: str | None) -> str | None:
+    bare, bodies = split_heredocs(command)
+    message_text = attribution_text(command)
+    for unit in [bare] + (bodies if SCRIPT_RUN_RE.search(bare) else []):
+        for segment in split_shell_segments(unit):
+            reason = check_shell_segment(segment, unit, cfg, cwd, message_text)
+            if reason:
+                return reason
     return None
 
 
@@ -797,11 +912,7 @@ def evaluate(payload: dict[str, Any], cfg: dict[str, Any] | None = None) -> str 
         if not isinstance(cmd, str) or not cmd.strip():
             return None
         cwd = payload.get("cwd")
-        for seg in split_shell_segments(cmd):
-            reason = check_shell_segment(seg, cmd, cfg, cwd if isinstance(cwd, str) else None)
-            if reason:
-                return reason
-        return None
+        return check_command(cmd, cfg, cwd if isinstance(cwd, str) else None)
 
     if cfg.get("block_ai_attribution"):
         if any(tok in low_tool for tok in MCP_COMMIT_MESSAGE_TOOL_TOKENS):
@@ -864,7 +975,11 @@ def main(argv: list[str] | None = None, stdin: Any = None) -> int:
         if reason:
             print(json.dumps({"decision": "deny", "reason": reason}, ensure_ascii=False))
         return 0
-    reason = evaluate(payload)
+    try:
+        reason = evaluate(payload)
+    except Exception as exc:
+        print(f"agent-guard: check failed, call allowed: {exc!r}", file=sys.stderr)
+        return 0
     if not reason:
         return 0
     if use_exit2:
