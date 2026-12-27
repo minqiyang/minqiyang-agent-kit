@@ -22,6 +22,7 @@ DEFAULT_GUARD_CONFIG: dict[str, Any] = {
     "block_publish": True,
     "block_direct_browser": True,
     "gate_public_text": True,
+    "block_slow_calls": True,
     "own_github_owners": [],
     "banned_models": [],
     "banned_efforts": [],
@@ -85,6 +86,11 @@ HEREDOC_RE = re.compile(r"(?<!<)<<(-?)\s*(['\"]?)([A-Za-z_]\w*)\2")
 SCRIPT_RUN_RE = re.compile(
     r"(?:^|[\s;&|(/])(?:(?:ba|z|da)?sh|source|chmod|ssh|eval|xargs)(?=[\s<;|&)]|$)|(?:^|[\s;&|(])\.(?:/|\s)"
 )
+LONG_SLEEP_SECONDS = 60
+SLEEP_ARG_RE = re.compile(r"^(\d+(?:\.\d+)?)([smhd]?)$")
+BACKGROUND_GROUP_RE = re.compile(r"\([^()]*\)\s*&(?![&>])")
+BACKGROUND_SLEEP_RE = re.compile(r"\bsleep\s+[\w.]+\s*&(?![&>])")
+WIDE_REPEAT_RE = re.compile(r"\.\{(?:\d*,)?(\d{2,})")
 
 GIT_VALUE_FLAGS = {
     "-C",
@@ -729,6 +735,38 @@ def check_command(command: str, cfg: dict[str, Any], cwd: str | None) -> str | N
     return None
 
 
+def slow_call(command: str, background: bool) -> str | None:
+    bare, _ = split_heredocs(command)
+    if not background:
+        bare = BACKGROUND_SLEEP_RE.sub("", BACKGROUND_GROUP_RE.sub("", bare))
+    for segment in split_shell_segments(bare):
+        tokens = strip_command_wrappers(tokenize_segment(segment))
+        if not tokens:
+            continue
+        exe, args = os.path.basename(tokens[0]), tokens[1:]
+        if exe == "sleep" and not background:
+            seconds = sum(
+                float(m[1]) * {"m": 60, "h": 3600, "d": 86400}.get(m[2], 1)
+                for m in map(SLEEP_ARG_RE.match, args)
+                if m
+            )
+            if seconds >= LONG_SLEEP_SECONDS:
+                return (
+                    f"agent-guard: blocked a foreground sleep of {seconds:g}s. Run the wait with "
+                    "`run_in_background: true` (for example `until <check>; do sleep 5; done`) and go on "
+                    "with other work or end the turn: you are called again when it exits."
+                )
+        if exe == "grep" and any(
+            a == "--text" or (a.startswith("-") and not a.startswith("--") and "a" in a) for a in args
+        ):
+            if any(int(m) >= 20 for a in args for m in WIDE_REPEAT_RE.findall(a)):
+                return (
+                    "agent-guard: blocked `grep -a` with a wide `.{N,M}` context. Here it runs for minutes "
+                    "or fails with a complexity error. Use `rg -a -o -N '<pattern>' <file>`."
+                )
+    return None
+
+
 def _app_name(value: str) -> str:
     name = os.path.basename(value.rstrip("/"))
     return name[:-4] if name.lower().endswith(".app") else name
@@ -930,7 +968,10 @@ def evaluate(payload: dict[str, Any], cfg: dict[str, Any] | None = None) -> str 
         if not isinstance(cmd, str) or not cmd.strip():
             return None
         cwd = payload.get("cwd")
-        return check_command(cmd, cfg, cwd if isinstance(cwd, str) else None)
+        reason = check_command(cmd, cfg, cwd if isinstance(cwd, str) else None)
+        if reason or not cfg.get("block_slow_calls") or low_tool != "bash" or "turn_id" in payload:
+            return reason
+        return slow_call(cmd, bool(tool_input.get("run_in_background")))
 
     if cfg.get("block_ai_attribution"):
         if any(tok in low_tool for tok in MCP_COMMIT_MESSAGE_TOOL_TOKENS):

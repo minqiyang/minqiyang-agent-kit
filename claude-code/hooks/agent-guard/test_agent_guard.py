@@ -203,6 +203,35 @@ class AgentGuardTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"AGENT_GUARD_ALLOW_PUBLISH": "1"}):
             self.assertIsNone(self._eval("Bash", {"command": "npm publish"}))
 
+    def test_blocks_long_foreground_sleep(self) -> None:
+        for command in ("sleep 90", "sleep 2m; gh run list", "for i in 1 2; do sleep 60; done", "true && sleep 1m 5"):
+            self.assertIn("foreground sleep", self._eval("Bash", {"command": command}) or "", command)
+
+    def test_allows_short_background_and_quoted_sleeps(self) -> None:
+        for command in (
+            "sleep 45",
+            "until test -f done; do sleep 5; done",
+            "ssh host 'sleep 300'",
+            "(sleep 600; kill $PID) & wait",
+            "sleep 600 & echo $!",
+            "cat <<'EOF' > wait.sh\nsleep 300\nEOF",
+        ):
+            self.assertIsNone(self._eval("Bash", {"command": command}), command)
+        self.assertIsNone(self._eval("Bash", {"command": "sleep 900", "run_in_background": True}))
+
+    def test_blocks_wide_context_grep_on_binaries(self) -> None:
+        for command in ("grep -a -o '.{0,60}name.{0,60}' app.asar", "grep -aoE \"x.{200}\" bin"):
+            self.assertIn("rg -a", self._eval("Bash", {"command": command}) or "", command)
+        for command in ("grep -o '.{0,60}name' notes.txt", "grep -a -o '.{0,5}x' bin", "rg -a -o '.{0,60}x' bin"):
+            self.assertIsNone(self._eval("Bash", {"command": command}), command)
+
+    def test_slow_call_checks_apply_to_claude_only(self) -> None:
+        payload = {"tool_name": "Bash", "tool_input": {"command": "sleep 90"}, "turn_id": "t1"}
+        self.assertIsNone(agent_guard.evaluate(payload, cfg=self.cfg))
+        self.assertIsNone(self._eval("exec_command", {"cmd": "sleep 90"}))
+        self.cfg["block_slow_calls"] = False
+        self.assertIsNone(self._eval("Bash", {"command": "sleep 90"}))
+
     def test_gates_public_text_until_approved(self) -> None:
         gated = [
             'gh pr create --title "Fix x" --body-file body.md',

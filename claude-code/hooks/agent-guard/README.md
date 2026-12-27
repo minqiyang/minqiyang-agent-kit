@@ -62,6 +62,7 @@ All settings are optional. Place a JSON file at `~/.config/agent-guard/policy.js
     "block_publish": true,
     "block_direct_browser": true,
     "gate_public_text": true,
+    "block_slow_calls": true,
     "own_github_owners": ["your-github-login"],
     "banned_models": ["sonnet"],
     "banned_efforts": ["low", "max"],
@@ -84,6 +85,13 @@ Environment overrides. The hook reads them from its own environment, so set them
 - `AGENT_GUARD_ALLOW_BROWSER=1`: permits launching a non-Ardia browser.
 - `AGENT_GUARD_PUBLIC_TEXT_OK=1`: permits a `gh` command that posts public GitHub text. Set it in the environment or as a prefix on the command.
 - `--exit-code-2`: prints the denial reason to stderr and exits `2` instead of printing Claude Code JSON output. Antigravity events ignore this flag.
+
+## Slow calls
+
+With `block_slow_calls`, the hook also stops two Claude Code Bash calls that only cost time:
+
+- A foreground `sleep` of 60 seconds or more. The same command runs with `run_in_background: true`. Shorter sleeps, quoted remote commands, heredoc bodies, and sleeps sent to the background with `&` are allowed.
+- `grep -a` with a `.{N,M}` context of 20 or more. In Claude Code's shell this can run for minutes or fail with a complexity error; `rg -a -o -N` does the same search.
 
 ## Test
 
