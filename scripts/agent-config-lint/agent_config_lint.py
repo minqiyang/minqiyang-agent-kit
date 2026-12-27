@@ -6,6 +6,7 @@ import dataclasses
 import json
 import os
 import re
+import shlex
 import sqlite3
 import sys
 import tomllib
@@ -13,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 DEFAULT_POLICY_PATH = "~/.config/agent-guard/policy.json"
+DEFAULT_ALLOWED_EFFORTS = ["medium", "high", "xhigh"]
 
 
 @dataclasses.dataclass
@@ -187,8 +189,9 @@ def check_skills(cfg: dict[str, Any], hidden: frozenset[str] | set[str] = frozen
                 non_symlinks.append(name)
             elif os.path.realpath(dst) != os.path.realpath(src):
                 mismatched.append(f"{name} -> {os.path.realpath(dst)}")
+        extra = sorted(n for n, p in mirror_skills.items() if n not in canonical_skills and p.exists())
 
-        if missing or non_symlinks or mismatched:
+        if missing or non_symlinks or mismatched or extra:
             parts = []
             if missing:
                 parts.append(f"missing: {', '.join(missing)}")
@@ -196,6 +199,8 @@ def check_skills(cfg: dict[str, Any], hidden: frozenset[str] | set[str] = frozen
                 parts.append(f"copied dirs (not symlinks): {', '.join(non_symlinks)}")
             if mismatched:
                 parts.append(f"wrong targets: {', '.join(mismatched)}")
+            if extra:
+                parts.append(f"only in mirror: {', '.join(extra)}")
             findings.append(
                 Finding(
                     check="skill_sync",
@@ -335,7 +340,7 @@ def check_project_rule_pairs(dirs: list[str]) -> list[Finding]:
     return findings
 
 
-def _hook_commands(hooks_obj: Any, event_name: str | None = None) -> list[str]:
+def _hook_commands(hooks_obj: Any, event_name: str | None = None, all_tools_only: bool = False) -> list[str]:
     cmds: list[str] = []
     if not isinstance(hooks_obj, dict):
         return cmds
@@ -347,10 +352,24 @@ def _hook_commands(hooks_obj: Any, event_name: str | None = None) -> list[str]:
         for entry in entries:
             if not isinstance(entry, dict):
                 continue
+            if all_tools_only and entry.get("matcher") not in (None, "", "*", ".*"):
+                continue
             for hook in entry.get("hooks", []):
                 if isinstance(hook, dict) and isinstance(hook.get("command"), str):
                     cmds.append(hook["command"])
     return cmds
+
+
+def _runs_python_script(command: str, script: str) -> bool:
+    try:
+        tokens = shlex.split(command)
+    except ValueError:
+        return False
+    return (
+        bool(tokens)
+        and os.path.basename(tokens[0]).startswith("python")
+        and any(os.path.basename(tok) == script for tok in tokens[1:])
+    )
 
 
 def check_claude_settings(cfg: dict[str, Any]) -> tuple[list[Finding], list[str]]:
@@ -364,7 +383,18 @@ def check_claude_settings(cfg: dict[str, Any]) -> tuple[list[Finding], list[str]
 
     data = json.loads(path.read_text(encoding="utf-8"))
     all_hook_cmds = _hook_commands(data.get("hooks"))
-    pretool_cmds = _hook_commands(data.get("hooks"), "PreToolUse")
+    pretool_cmds = _hook_commands(data.get("hooks"), "PreToolUse", all_tools_only=True)
+
+    hooks_off = data.get("disableAllHooks") is True
+    findings.append(
+        Finding(
+            check="claude_hooks_disabled",
+            status="FAIL" if hooks_off else "PASS",
+            path=str(path),
+            message="disableAllHooks is true, so no hook runs." if hooks_off else "Hooks are not disabled.",
+            fix=f'Remove "disableAllHooks" from {path}.' if hooks_off else None,
+        )
+    )
 
     if cfg.get("require_empty_attribution"):
         attr = data.get("attribution")
@@ -418,7 +448,7 @@ def check_claude_settings(cfg: dict[str, Any]) -> tuple[list[Finding], list[str]
     )
 
     for req in cfg.get("required_pretool_hooks", []):
-        found = any(req in cmd for cmd in pretool_cmds)
+        found = any(_runs_python_script(cmd, req) for cmd in pretool_cmds)
         findings.append(
             Finding(
                 check="claude_pretool_hook",
@@ -466,16 +496,22 @@ def check_codex_config(cfg: dict[str, Any]) -> tuple[list[Finding], list[str]]:
         )
 
     banned_efforts = {e.lower() for e in cfg.get("banned_efforts", [])}
+    allowed_efforts = {e.lower() for e in cfg.get("allowed_efforts", DEFAULT_ALLOWED_EFFORTS)}
+
+    def effort_disallowed(value: str) -> bool:
+        low = value.lower()
+        return low in banned_efforts or (bool(allowed_efforts) and low not in allowed_efforts)
+
     efforts_found: list[str] = []
     for label, val in (
         ("model_reasoning_effort", data.get("model_reasoning_effort")),
         ("agents.default_subagent_reasoning_effort", (data.get("agents") or {}).get("default_subagent_reasoning_effort")),
     ):
-        if isinstance(val, str) and val.lower() in banned_efforts:
+        if isinstance(val, str) and effort_disallowed(val):
             efforts_found.append(f"{label}={val}")
     desktop_efforts = (data.get("desktop") or {}).get("enabled-reasoning-efforts") or []
     for e in desktop_efforts:
-        if isinstance(e, str) and e.lower() in banned_efforts:
+        if isinstance(e, str) and effort_disallowed(e):
             efforts_found.append(f"desktop.enabled-reasoning-efforts contains {e!r}")
     findings.append(
         Finding(
@@ -551,9 +587,9 @@ def check_codex_config(cfg: dict[str, Any]) -> tuple[list[Finding], list[str]]:
         else:
             hdata = json.loads(hooks_path.read_text(encoding="utf-8"))
             codex_hook_cmds = _hook_commands(hdata.get("hooks"))
-            pretool_cmds = _hook_commands(hdata.get("hooks"), "PreToolUse")
+            pretool_cmds = _hook_commands(hdata.get("hooks"), "PreToolUse", all_tools_only=True)
             for req in cfg.get("required_pretool_hooks", []):
-                found = any(req in cmd for cmd in pretool_cmds)
+                found = any(_runs_python_script(cmd, req) for cmd in pretool_cmds)
                 findings.append(
                     Finding(
                         check="codex_pretool_hook",

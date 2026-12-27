@@ -21,6 +21,7 @@ DEFAULT_GUARD_CONFIG: dict[str, Any] = {
     "own_github_owners": [],
     "banned_models": ["sonnet"],
     "banned_efforts": ["low", "max"],
+    "allowed_efforts": ["medium", "high", "xhigh"],
     "codex_required_service_tier": "default",
 }
 
@@ -577,7 +578,7 @@ def check_shell_segment(
                     f"Ask the user before publishing packages. {USER_RUNS_IT}"
                 )
 
-    if exe in ("claude", "codex"):
+    if exe in ("claude", "codex", "t3"):
         reason = check_cli_model_flags(exe, tokens[1:], cfg)
         if reason:
             return reason
@@ -640,8 +641,9 @@ def _check_model_value(model: str, cfg: dict[str, Any]) -> str | None:
 
 def _check_effort_value(effort: str, cfg: dict[str, Any]) -> str | None:
     banned = {str(e).lower() for e in (cfg.get("banned_efforts") or []) if e}
-    low = effort.strip().lower()
-    if low in banned:
+    allowed = {str(e).lower() for e in (cfg.get("allowed_efforts") or []) if e}
+    low = effort.strip().strip("\"'").lower()
+    if low in banned or (allowed and low not in allowed):
         return (
             f"agent-guard: blocked disallowed reasoning effort {effort!r}. "
             "Use effort in [medium, high, xhigh]."
@@ -699,15 +701,32 @@ def check_cli_model_flags(exe: str, args: list[str], cfg: dict[str, Any]) -> str
             reason = _check_codex_kv(tok.split("=", 1)[1], cfg)
             if reason:
                 return reason
+        if exe == "t3" and tok == "--option" and i + 1 < len(args):
+            reason = _check_t3_option(args[i + 1], cfg)
+            if reason:
+                return reason
+            i += 2
+            continue
+        if exe == "t3" and tok.startswith("--option="):
+            reason = _check_t3_option(tok.split("=", 1)[1], cfg)
+            if reason:
+                return reason
         i += 1
     return None
+
+
+def _check_t3_option(kv: str, cfg: dict[str, Any]) -> str | None:
+    if "=" not in kv:
+        return None
+    k, v = kv.split("=", 1)
+    return check_delegation_input({k.strip(): v}, cfg)
 
 
 def _check_codex_kv(kv: str, cfg: dict[str, Any]) -> str | None:
     if "=" not in kv:
         return None
     k, v = kv.split("=", 1)
-    k = k.strip().lower()
+    k = k.strip().lower().rsplit(".", 1)[-1]
     v = v.strip().strip('"').strip("'")
     if k == "service_tier":
         return _check_service_tier(v, cfg)
@@ -740,6 +759,12 @@ def check_delegation_input(tool_input: dict[str, Any], cfg: dict[str, Any]) -> s
     opts_top = tool_input.get("options")
     if isinstance(opts_top, dict):
         candidates.append(opts_top)
+    selection = tool_input.get("modelSelection")
+    if isinstance(selection, dict):
+        candidates.append(selection)
+        opts = selection.get("options")
+        if isinstance(opts, dict):
+            candidates.append(opts)
 
     for obj in candidates:
         for mk in ("model", "Model"):
@@ -748,7 +773,7 @@ def check_delegation_input(tool_input: dict[str, Any], cfg: dict[str, Any]) -> s
                 reason = _check_model_value(mv, cfg)
                 if reason:
                     return reason
-        for ek in ("effort", "reasoning_effort", "reasoningEffort", "effortLevel"):
+        for ek in ("effort", "reasoning_effort", "reasoningEffort", "effortLevel", "thought_level"):
             ev = obj.get(ek)
             if isinstance(ev, str) and ev.strip():
                 reason = _check_effort_value(ev, cfg)
@@ -826,9 +851,15 @@ def evaluate(payload: dict[str, Any], cfg: dict[str, Any] | None = None) -> str 
                     return PUBLIC_TEXT_REASON + " MCP tools cannot carry that prefix: post with the gh CLI instead."
 
     if low_tool in ("agent", "task", "spawn_agent", "invoke_subagent") or any(
-        tok in low_tool for tok in ("delegate_task", "swarm")
+        tok in low_tool for tok in ("delegate_task", "swarm", "t3_thread_launch", "t3_thread_configure")
     ):
         return check_delegation_input(tool_input, cfg)
+
+    if "create_threads" in low_tool:
+        for thread in tool_input.get("threads") or []:
+            reason = check_delegation_input(thread, cfg) if isinstance(thread, dict) else None
+            if reason:
+                return reason
 
     return None
 
