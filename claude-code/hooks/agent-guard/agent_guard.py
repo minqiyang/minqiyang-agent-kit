@@ -19,8 +19,8 @@ DEFAULT_GUARD_CONFIG: dict[str, Any] = {
     "block_direct_browser": True,
     "gate_public_text": True,
     "own_github_owners": [],
-    "banned_models": ["sonnet"],
-    "banned_efforts": ["low", "max"],
+    "banned_models": [],
+    "banned_efforts": [],
     "codex_required_service_tier": "default",
 }
 
@@ -62,6 +62,11 @@ ATTRIBUTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 SHELL_KEYWORDS = {"if", "then", "elif", "else", "do", "while", "until", "!", "{", "("}
 SHELLS = {"sh", "bash", "zsh", "dash"}
+SEARCH_COMMANDS = {"grep", "egrep", "fgrep", "rg"}
+HEREDOC_RE = re.compile(r"(?<!<)<<(-?)\s*(['\"]?)([A-Za-z_]\w*)\2")
+SCRIPT_RUN_RE = re.compile(
+    r"(?:^|[\s;&|(/])(?:(?:ba|z|da)?sh|source|chmod|ssh|eval|xargs)(?=[\s<;|&)]|$)|(?:^|[\s;&|(])\.(?:/|\s)"
+)
 
 GIT_VALUE_FLAGS = {
     "-C",
@@ -187,6 +192,24 @@ def load_guard_config() -> dict[str, Any]:
     return cfg
 
 
+def split_heredocs(command: str) -> tuple[str, list[str]]:
+    lines = command.split("\n")
+    bare: list[str] = []
+    bodies: list[str] = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        bare.append(line)
+        i += 1
+        for dash, _, word in HEREDOC_RE.findall(line):
+            end = next((j for j in range(i, len(lines)) if (lines[j].lstrip("\t") if dash else lines[j]) == word), None)
+            if end is None:
+                break
+            bodies.append("\n".join(lines[i:end]))
+            i = end + 1
+    return "\n".join(bare), bodies
+
+
 def split_shell_segments(command: str) -> list[str]:
     segments: list[str] = []
     buf: list[str] = []
@@ -289,6 +312,16 @@ def find_attribution(text: str) -> str | None:
             snippet = m.group(0).strip().replace("\n", " ")[:80]
             return f"{label} ({snippet!r})"
     return None
+
+
+def attribution_text(command: str) -> str:
+    bare, bodies = split_heredocs(command)
+    kept = []
+    for segment in split_shell_segments(bare):
+        tokens = strip_command_wrappers(tokenize_segment(segment))
+        if not tokens or os.path.basename(tokens[0]) not in SEARCH_COMMANDS:
+            kept.append(segment)
+    return "\n".join(kept + bodies)
 
 
 def git_subcommand(tokens: list[str]) -> tuple[str | None, list[str]]:
@@ -566,7 +599,9 @@ def check_shell_segment(
     full_command: str,
     cfg: dict[str, Any],
     cwd: str | None = None,
+    message_text: str | None = None,
 ) -> str | None:
+    message_text = full_command if message_text is None else message_text
     raw_tokens = tokenize_segment(segment)
     tokens = strip_command_wrappers(raw_tokens)
     if not tokens:
@@ -577,12 +612,9 @@ def check_shell_segment(
     if exe in SHELLS:
         for i, arg in enumerate(tokens[1:-1], 1):
             if arg.startswith("-") and not arg.startswith("--") and "c" in arg:
-                inner = tokens[i + 1]
-                inner_cwd = segment_cwd(full_command, segment, cwd)
-                for seg in split_shell_segments(inner):
-                    reason = check_shell_segment(seg, inner, cfg, inner_cwd)
-                    if reason:
-                        return reason
+                reason = check_command(tokens[i + 1], cfg, segment_cwd(full_command, segment, cwd))
+                if reason:
+                    return reason
                 break
 
     if exe == "git":
@@ -590,7 +622,7 @@ def check_shell_segment(
         if sub in ("commit", "tag") and cfg.get("block_ai_attribution"):
             files = message_file_paths(args, GIT_MESSAGE_FILE_FLAGS)
             dirs = [os.path.join(b, d) for d in git_work_dirs(tokens) for b in base_dirs]
-            hit = find_attribution(full_command + "\n" + read_message_files(files, dirs + base_dirs))
+            hit = find_attribution(message_text + "\n" + read_message_files(files, dirs + base_dirs))
             if hit:
                 return (
                     f"agent-guard: blocked AI attribution in `git {sub}`: {hit}. "
@@ -625,7 +657,7 @@ def check_shell_segment(
                     )
         if scope in GH_TEXT_SCOPES and cfg.get("block_ai_attribution"):
             files = message_file_paths(args, GH_MESSAGE_FILE_FLAGS)
-            hit = find_attribution(full_command + "\n" + read_message_files(files, base_dirs))
+            hit = find_attribution(message_text + "\n" + read_message_files(files, base_dirs))
             if hit:
                 return (
                     f"agent-guard: blocked AI attribution in `gh {scope[0]} {scope[1]}`: {hit}. "
@@ -665,6 +697,17 @@ def check_shell_segment(
                 f"for this browser: {USER_RUNS_IT}"
             )
 
+    return None
+
+
+def check_command(command: str, cfg: dict[str, Any], cwd: str | None) -> str | None:
+    bare, bodies = split_heredocs(command)
+    message_text = attribution_text(command)
+    for unit in [bare] + (bodies if SCRIPT_RUN_RE.search(bare) else []):
+        for segment in split_shell_segments(unit):
+            reason = check_shell_segment(segment, unit, cfg, cwd, message_text)
+            if reason:
+                return reason
     return None
 
 
@@ -869,11 +912,7 @@ def evaluate(payload: dict[str, Any], cfg: dict[str, Any] | None = None) -> str 
         if not isinstance(cmd, str) or not cmd.strip():
             return None
         cwd = payload.get("cwd")
-        for seg in split_shell_segments(cmd):
-            reason = check_shell_segment(seg, cmd, cfg, cwd if isinstance(cwd, str) else None)
-            if reason:
-                return reason
-        return None
+        return check_command(cmd, cfg, cwd if isinstance(cwd, str) else None)
 
     if cfg.get("block_ai_attribution"):
         if any(tok in low_tool for tok in MCP_COMMIT_MESSAGE_TOOL_TOKENS):

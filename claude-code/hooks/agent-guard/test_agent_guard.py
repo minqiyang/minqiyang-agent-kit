@@ -432,6 +432,7 @@ class AgentGuardTests(unittest.TestCase):
             self.assertIsNone(self._eval("Bash", {"command": "open -a Safari https://example.com"}))
 
     def test_blocks_banned_model_effort_and_service_tier_in_delegation(self) -> None:
+        self.cfg.update(banned_models=["sonnet"], banned_efforts=["low", "max"])
         self.assertIsNotNone(self._eval("Agent", {"model": "claude-sonnet-5-5", "prompt": "hi"}))
         self.assertIsNotNone(
             self._eval(
@@ -472,6 +473,7 @@ class AgentGuardTests(unittest.TestCase):
         )
 
     def test_blocks_disallowed_cli_flags_for_claude_and_codex(self) -> None:
+        self.cfg.update(banned_models=["sonnet"], banned_efforts=["low", "max"])
         self.assertIsNotNone(self._eval("Bash", {"command": "claude -p --model sonnet 'hi'"}))
         self.assertIsNotNone(self._eval("Bash", {"command": "claude -p --effort low 'hi'"}))
         self.assertIsNotNone(
@@ -486,6 +488,41 @@ class AgentGuardTests(unittest.TestCase):
                 {"command": 'codex exec -c \'service_tier="default"\' -c model_reasoning_effort=high "check"'},
             )
         )
+
+    def test_bans_no_model_or_effort_by_default(self) -> None:
+        for effort in ("low", "max"):
+            self.assertIsNone(self._eval("Bash", {"command": f"claude -p --model sonnet --effort {effort} hi"}), effort)
+
+    def test_allows_attribution_searches_before_a_commit(self) -> None:
+        for cmd in (
+            "git diff --cached | grep -iE 'co-authored-by: claude|generated with claude'; git commit -m 'Fix'",
+            "(git diff --cached | rg -i 'generated with claude' || echo clean) && git commit -m 'Fix'",
+            "git commit -F - <<'EOF'\nFix\nEOF\ngit log -1 | grep -c '\U0001F916'",
+        ):
+            self.assertIsNone(self._eval("Bash", {"command": cmd}), cmd)
+        cmd = "git diff | grep -i 'generated with claude'; git commit -m 'Fix' -m 'Generated with Claude Code'"
+        self.assertIsNotNone(self._eval("Bash", {"command": cmd}))
+
+    def test_treats_heredoc_text_as_data_unless_the_command_runs_it(self) -> None:
+        body = "<<'EOF'\ngit push --force\nEOF"
+        for cmd in (f"cat > notes.md {body}", "cat > q.txt <<'EOF'\n\"Safari\" sidebar\nEOF\nwc -l q.txt"):
+            self.assertIsNone(self._eval("Bash", {"command": cmd}), cmd)
+        for cmd in (
+            f"bash {body}",
+            f"bash{body}",
+            f"/bin/bash {body}",
+            "cat <<'EOF' | sh\ngit push --force\nEOF",
+            f"cat > x.sh {body}\nbash x.sh",
+            f"cat > x.sh {body}\nchmod +x x.sh && ./x.sh",
+            f"cat > x.sh {body}\n. x.sh",
+            "cat > m.md <<'EOF'\nIt doesn't matter\nEOF\ngit push --force",
+        ):
+            self.assertIsNotNone(self._eval("Bash", {"command": cmd}), cmd)
+        for cmd in (
+            "git commit -F - <<'EOF'\nFix\n\nCo-Authored-By: Claude <noreply@anthropic.com>\nEOF",
+            "cat > m.txt <<'EOF'\nGenerated with Claude Code\nEOF\ngit commit -F m.txt",
+        ):
+            self.assertIsNotNone(self._eval("Bash", {"command": cmd}), cmd)
 
     def test_ignores_unknown_or_malformed_input(self) -> None:
         self.assertEqual(agent_guard.main(["agent_guard.py"], io.StringIO("not-json")), 0)
