@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import re
 import shlex
+import sqlite3
 import subprocess
 import sys
+import time
+from datetime import datetime, timezone
 from typing import Any
 
 DEFAULT_POLICY_PATH = "~/.config/agent-guard/policy.json"
@@ -22,7 +26,21 @@ DEFAULT_GUARD_CONFIG: dict[str, Any] = {
     "banned_models": [],
     "banned_efforts": [],
     "codex_required_service_tier": "default",
+    "quota": {},
 }
+
+QUOTA_PROVIDERS = (("claudeAgent", "Claude"), ("codex", "Codex"), ("antigravity", "Gemini"))
+QUOTA_OVERRIDE = "QUOTA_OK"
+QUOTA_DEFAULTS: dict[str, Any] = {
+    "t3_home": "~/.t3",
+    "ledger": "~/.claude/state/agent_guard/quota_launches.json",
+    "task_cost_percent": {"claudeAgent": 5, "codex": 20, "antigravity": 25},
+    "reserve_percent": 10,
+    "weekly_reserve_percent": 5,
+    "max_age_minutes": 60,
+}
+QUOTA_LEDGER_SECONDS = 90
+QUOTA_RUNNING_MAX_HOURS = 6
 
 USER_RUNS_IT = "An agent cannot lift this block. After the user approves, give the user the exact command to run."
 PUSH_VALUE_FLAGS = {"--push-option", "--repo", "--receive-pack", "--exec"}
@@ -944,6 +962,213 @@ def evaluate(payload: dict[str, Any], cfg: dict[str, Any] | None = None) -> str 
     return None
 
 
+def _as_dict(value: Any) -> dict[str, Any]:
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return {}
+    return value if isinstance(value, dict) else {}
+
+
+def spawn_requests(payload: dict[str, Any]) -> tuple[list[tuple[str, str]], dict[str, Any]]:
+    if is_antigravity_payload(payload):
+        caller = "antigravity"
+        tool_name = str(payload["toolCall"].get("name") or "")
+        args = _as_dict(payload["toolCall"].get("args"))
+        if tool_name == "call_mcp_tool":
+            tool_name = str(args.get("ToolName") or "").strip('"')
+            args = _as_dict(args.get("Arguments"))
+    else:
+        caller = "codex" if "turn_id" in payload else "claudeAgent"
+        tool_name = str(payload.get("tool_name") or "")
+        args = _as_dict(payload.get("tool_input"))
+    low = tool_name.lower()
+    if low.endswith("create_threads"):
+        threads = args.get("threads")
+        if isinstance(threads, str):
+            try:
+                threads = json.loads(threads)
+            except ValueError:
+                threads = None
+        targets = [_as_dict(_as_dict(t).get("target")) for t in threads] if isinstance(threads, list) else []
+    elif low.endswith("delegate_task"):
+        targets = [_as_dict(args.get("target"))]
+    elif low.endswith("t3_thread_launch"):
+        targets = [_as_dict(args.get("modelSelection"))] if args.get("message") or args.get("attachments") else []
+    elif low in ("agent", "task", "workflow", "spawn_agent", "invoke_subagent"):
+        targets = [args]
+    else:
+        targets = []
+    requests = [
+        (
+            str(t.get("providerInstanceId") or t.get("instanceId") or t.get("driverKind") or caller),
+            str(t.get("model") or ""),
+        )
+        for t in targets
+    ]
+    return requests, args
+
+
+def _local_time(stamp: datetime | None) -> str:
+    if stamp is None:
+        return "unknown"
+    local = stamp.astimezone()
+    return local.strftime("%H:%M" if local.date() == datetime.now().date() else "%m-%d %H:%M")
+
+
+def _parse_stamp(value: Any) -> datetime | None:
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def quota_usage(q: dict[str, Any], provider: str, model: str = "") -> dict[str, Any] | None:
+    path = os.path.join(os.path.expanduser(q["t3_home"]), "caches", f"{os.path.basename(provider)}.json")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            limits = json.load(fh)["usageLimits"]
+        windows = list(limits["windows"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    now = datetime.now(timezone.utc)
+    checked = _parse_stamp(limits.get("checkedAt"))
+    usage: dict[str, Any] = {
+        "stale": checked is None or (now - checked).total_seconds() > q["max_age_minutes"] * 60
+    }
+    for window in windows:
+        ident = str(window.get("id") or "")
+        if provider == "antigravity" and ident.startswith("3p-") != bool(model and "gemini" not in model.lower()):
+            continue
+        if ident.endswith("_fable") and "fable" not in model.lower():
+            continue
+        kind = window.get("kind")
+        resets = _parse_stamp(window.get("resetsAt"))
+        used = 0.0 if resets and resets <= now else float(window.get("usedPercent") or 0)
+        if kind in ("session", "weekly") and used >= usage.get(kind, (-1.0, None))[0]:
+            usage[kind] = (used, resets)
+    return usage if "session" in usage or "weekly" in usage else None
+
+
+def quota_running(q: dict[str, Any], provider: str, now: float) -> int:
+    def stamp(seconds: float) -> str:
+        return datetime.fromtimestamp(seconds, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+    path = os.path.join(os.path.expanduser(q["t3_home"]), "userdata", "statev2.sqlite")
+    if not os.path.exists(path):
+        return 0
+    try:
+        db = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=1)
+        try:
+            row = db.execute(
+                "select count(*) from orchestration_v2_projection_subagents "
+                "where provider_instance_id = ? and status in ('pending', 'running', 'waiting') "
+                "and coalesce(started_at, updated_at) between ? and ?",
+                (provider, stamp(now - QUOTA_RUNNING_MAX_HOURS * 3600), stamp(now - QUOTA_LEDGER_SECONDS)),
+            ).fetchone()
+        finally:
+            db.close()
+    except sqlite3.Error:
+        return 0
+    return int(row[0])
+
+
+def quota_slots(q: dict[str, Any], provider: str, usage: dict[str, Any], running: int) -> int:
+    headroom = 100 - q["reserve_percent"] - usage.get("session", (0.0, None))[0]
+    if usage.get("weekly", (0.0, None))[0] >= 100 - q["weekly_reserve_percent"]:
+        headroom = 0
+    slots = int(max(headroom, 0) // q["task_cost_percent"].get(provider, 20))
+    return 1 if slots == 0 and headroom > 0 and running == 0 else slots
+
+
+def quota_line(name: str, usage: dict[str, Any]) -> str:
+    parts = [
+        f"{label} {usage[kind][0]:.0f}% used (resets {_local_time(usage[kind][1])})"
+        for kind, label in (("session", "5h"), ("weekly", "week"))
+        if kind in usage
+    ]
+    return f"{name}: {', '.join(parts)}" + (" [stale data]" if usage["stale"] else "")
+
+
+def quota_report(cfg: dict[str, Any]) -> str:
+    q = {**QUOTA_DEFAULTS, **cfg.get("quota", {})}
+    now = time.time()
+    lines = []
+    for provider, name in QUOTA_PROVIDERS:
+        usage = quota_usage(q, provider)
+        if usage is None:
+            lines.append(f"{name}: no usage data")
+            continue
+        running = quota_running(q, provider, now + QUOTA_LEDGER_SECONDS)
+        room = max(quota_slots(q, provider, usage, running) - running, 0)
+        lines.append(
+            f"{quota_line(name, usage)}; {running} subagents running, room for about {room} more heavy ones"
+        )
+    return "\n".join(lines)
+
+
+def quota_gate(payload: dict[str, Any], cfg: dict[str, Any] | None = None) -> tuple[str | None, str | None]:
+    if os.environ.get("AGENT_GUARD_DISABLE") == "1" or not isinstance(payload, dict):
+        return None, None
+    cfg = load_guard_config() if cfg is None else cfg
+    if not cfg.get("quota"):
+        return None, None
+    requests, args = spawn_requests(payload)
+    if not requests:
+        return None, None
+    q = {**QUOTA_DEFAULTS, **cfg["quota"]}
+    override = any(QUOTA_OVERRIDE in text for text in _iter_strings(args))
+    names = dict(QUOTA_PROVIDERS)
+    ledger_path = os.path.expanduser(q["ledger"])
+    os.makedirs(os.path.dirname(ledger_path), exist_ok=True)
+    now = time.time()
+    with open(ledger_path, "a+", encoding="utf-8") as ledger:
+        # Parallel tool calls run this hook at the same time, before T3 records any of them.
+        fcntl.flock(ledger, fcntl.LOCK_EX)
+        ledger.seek(0)
+        try:
+            recent = [e for e in json.load(ledger) if now - e[0] < QUOTA_LEDGER_SECONDS]
+        except ValueError:
+            recent = []
+        room = []
+        for provider in dict.fromkeys(p for p, _ in requests):
+            models = [m for p, m in requests if p == provider]
+            usage = quota_usage(q, provider, models[0])
+            if usage is None or usage["stale"]:
+                continue
+            name = names.get(provider, provider)
+            running = quota_running(q, provider, now) + sum(e[2] for e in recent if e[1] == provider)
+            slots = quota_slots(q, provider, usage, running)
+            exhausted = max(usage.get(k, (0.0, None))[0] for k in ("session", "weekly")) >= 99
+            if exhausted or (running + len(models) > slots and not override):
+                state = f"{quota_line(name, usage)}. {running} subagents running there, {len(models)} requested."
+                advice = (
+                    "This window is used up, so a new agent would fail. Use a provider with room, or wait for the reset."
+                    if exhausted
+                    else f"The window holds about {slots} heavy agents at once. Wait for the running ones to finish, "
+                    "then start the rest, or use a provider with room. If the work is urgent or the user asked to "
+                    f"spend quota now, add '{QUOTA_OVERRIDE}: <reason>' to the task text and retry."
+                )
+                return (
+                    f"agent-guard quota: held this launch. {state} {advice}\n"
+                    f"After a quota failure, start a fresh agent from the files already written; "
+                    f"do not resume the old session.\n{quota_report(cfg)}"
+                ), None
+            room.append(f"{name} {max(slots - running - len(models), 0)}")
+        recent += [[now, provider, 1] for provider, _ in requests]
+        ledger.seek(0)
+        ledger.truncate()
+        json.dump(recent, ledger)
+    context = (
+        f"agent-guard quota snapshot:\n{quota_report(cfg)}\n"
+        + (f"Room left after this launch: {', '.join(room)}. " if room else "")
+        + "Batch work that is not urgent: start the next batch after this one finishes. "
+        "Tell each agent to write results to files as it goes."
+    )
+    return None, context
+
+
 def format_deny(reason: str) -> str:
     return json.dumps(
         {
@@ -960,6 +1185,9 @@ def format_deny(reason: str) -> str:
 def main(argv: list[str] | None = None, stdin: Any = None) -> int:
     argv = sys.argv if argv is None else argv
     stdin = sys.stdin if stdin is None else stdin
+    if "--quota" in argv:
+        print(quota_report(load_guard_config()))
+        return 0
     use_exit2 = "--exit-code-2" in argv
     try:
         payload = json.load(stdin)
@@ -969,18 +1197,24 @@ def main(argv: list[str] | None = None, stdin: Any = None) -> int:
         # Antigravity treats `{}`, a non-zero exit, and invalid JSON as a denial.
         # Only exit 0 with empty stdout lets the tool call go ahead.
         try:
-            reason = evaluate(payload)
+            reason = evaluate(payload) or quota_gate(payload)[0]
         except Exception:
             reason = None
         if reason:
             print(json.dumps({"decision": "deny", "reason": reason}, ensure_ascii=False))
         return 0
+    context = None
     try:
         reason = evaluate(payload)
+        if not reason:
+            reason, context = quota_gate(payload)
     except Exception as exc:
         print(f"agent-guard: check failed, call allowed: {exc!r}", file=sys.stderr)
         return 0
     if not reason:
+        if context and not use_exit2:
+            output = {"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": context}}
+            print(json.dumps(output, ensure_ascii=False))
         return 0
     if use_exit2:
         print(reason, file=sys.stderr)

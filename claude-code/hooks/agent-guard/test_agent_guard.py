@@ -1,9 +1,12 @@
+import contextlib
 import io
 import json
 import os
+import sqlite3
 import subprocess
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from unittest import mock
 
 import agent_guard
@@ -602,6 +605,70 @@ class AgentGuardTests(unittest.TestCase):
         self.assertEqual(run("run_command", {"CommandLine": "git status"}), "")
         self.assertEqual(run("write_file", {"Path": "/tmp/a.txt", "Content": "x"}), "")
         self.assertEqual(run("run_command", {}), "")
+
+    def _quota_home(self, used: float, running: int = 0) -> dict:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        os.makedirs(os.path.join(tmp.name, "caches"))
+        os.makedirs(os.path.join(tmp.name, "userdata"))
+        now = datetime.now(timezone.utc)
+        stamp = now.isoformat()
+        later = (now + timedelta(hours=1)).isoformat()
+        for provider, prefix in (("claudeAgent", ""), ("codex", ""), ("antigravity", "gemini-")):
+            window = {"id": prefix + "5h", "kind": "session", "usedPercent": used, "resetsAt": later}
+            with open(os.path.join(tmp.name, "caches", provider + ".json"), "w") as fh:
+                json.dump({"usageLimits": {"checkedAt": stamp, "windows": [window]}}, fh)
+        with contextlib.closing(sqlite3.connect(os.path.join(tmp.name, "userdata", "statev2.sqlite"))) as db:
+            db.execute(
+                "create table orchestration_v2_projection_subagents "
+                "(provider_instance_id text, status text, started_at text, updated_at text)"
+            )
+            started = (now - timedelta(minutes=10)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+            db.executemany(
+                "insert into orchestration_v2_projection_subagents values ('codex', 'running', ?, ?)",
+                [(started, started)] * running,
+            )
+            db.commit()
+        return {**self.cfg, "quota": {"t3_home": tmp.name, "ledger": os.path.join(tmp.name, "ledger.json")}}
+
+    def _delegate(self, cfg: dict, task: str = "work", provider: str = "codex") -> tuple:
+        tool_input = {"task": task, "target": {"providerInstanceId": provider}}
+        return agent_guard.quota_gate({"tool_name": "mcp__t3-code__delegate_task", "tool_input": tool_input}, cfg)
+
+    def test_quota_counts_parallel_launches_and_holds_the_overflow(self) -> None:
+        cfg = self._quota_home(used=45)
+        for _ in range(2):
+            reason, context = self._delegate(cfg)
+            self.assertIsNone(reason)
+            self.assertIn("quota snapshot", context)
+        reason, _ = self._delegate(cfg)
+        self.assertIn("held this launch", reason)
+        self.assertIsNone(self._delegate(cfg, "QUOTA_OK: user asked")[0])
+
+    def test_quota_counts_running_subagents(self) -> None:
+        cfg = self._quota_home(used=45, running=2)
+        self.assertIn("2 subagents running", self._delegate(cfg)[0])
+        self.assertIsNone(self._delegate(cfg, provider="claudeAgent")[0])
+
+    def test_quota_blocks_exhausted_window_despite_override(self) -> None:
+        cfg = self._quota_home(used=100)
+        self.assertIn("used up", self._delegate(cfg, "QUOTA_OK: urgent", "antigravity")[0])
+
+    def test_quota_reads_antigravity_and_native_spawns(self) -> None:
+        cfg = self._quota_home(used=100)
+        antigravity = {
+            "toolCall": {"name": "mcp_t3-code_delegate_task", "args": {"task": "x", "target": '{"model": "gemini-4-neon"}'}}
+        }
+        self.assertIn("Gemini", agent_guard.quota_gate(antigravity, cfg)[0])
+        native = {"tool_name": "Agent", "tool_input": {"prompt": "x"}}
+        self.assertIn("Claude", agent_guard.quota_gate(native, cfg)[0])
+        codex = {"tool_name": "spawn_agent", "turn_id": "t", "tool_input": {"message": "x"}}
+        self.assertIn("Codex", agent_guard.quota_gate(codex, cfg)[0])
+
+    def test_quota_ignores_other_tools_and_missing_config(self) -> None:
+        cfg = self._quota_home(used=100)
+        self.assertEqual(agent_guard.quota_gate({"tool_name": "Read", "tool_input": {}}, cfg), (None, None))
+        self.assertEqual(self._delegate(self.cfg), (None, None))
 
 
 if __name__ == "__main__":
