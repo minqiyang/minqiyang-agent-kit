@@ -22,7 +22,7 @@ Note on Antigravity: interactive `agy --resume` only reads `~/.gemini/antigravit
    - No Rex session: run `rex new --json -- cresume [--agent <harness>] <session ID>`. Its first tab runs `cresume`. Use `.session_id` as `S`.
 3. Show it in the Rex app. `open -a` comes first, because the app cannot select a session when it has no window:
    ```sh
-   open -a "Rex Beta"
+   open -a Rex
    C=$(rex client ls --json | jq -r '[.clients[] | select(.info.kind=="app")][0].client_id')
    rex -C "$C" do session.select session_id="$S"
    ```

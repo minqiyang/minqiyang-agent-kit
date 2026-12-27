@@ -23,7 +23,7 @@ First, read recent commits, reverts, review comments, agent instruction files (`
 
 ## Fix and prove
 
-Then fix the most frequent classes now, one change per class. Commit only when the user asks, and then make one commit per class. Prove each new check fails on a real past mistake. Run the same command locally and in CI. Before you change a workflow file, read the `ci-speedup` skill. Exceptions go on the offending line with a reason, an expiry date, and a human's approval.
+Then fix the most frequent classes now, one change per class. Commit only when the user asks, and then make one commit per class. Prove each new check fails on a real past mistake. Run the same command locally and in CI. Exceptions go on the offending line with a reason, an expiry date, and a human's approval.
 
 ## Keep the rule table
 
